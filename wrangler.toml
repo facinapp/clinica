@@ -6,7 +6,7 @@ compatibility_flags = ["nodejs_compat"]
 [[d1_databases]]
 binding = "DB"
 database_name = "db-clinica"
-database_id = "PREENCHER_APOS_D1"
+database_id = "daaa61ac-82fe-4581-aa96-41a53c5464cd"
 
 # Staging (workers.dev) — piloto, sem dado real. As vars que precisam de
 # valor real do Tales (FACIN_PIX_CHAVE, FACIN_WHATSAPP, FACIN_OWNER_PIN,
