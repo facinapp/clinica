@@ -1,0 +1,33 @@
+name = "facin-clinica"
+main = "src/server/index.ts"
+compatibility_date = "2025-04-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "db-clinica"
+database_id = "daaa61ac-82fe-4581-aa96-41a53c5464cd"
+
+# Staging (workers.dev) — piloto, sem dado real. As vars que precisam de
+# valor real do Tales (FACIN_PIX_CHAVE, FACIN_WHATSAPP, FACIN_OWNER_PIN,
+# FACIN_JWT_SECRET) ficam AUSENTES de propósito: sem elas o código opera em
+# modo piloto e Pix/WhatsApp simplesmente não aparecem.
+[vars]
+FACIN_TENANT_ID = "default"
+FACIN_SHOP_NAME = "Clínica Piloto"
+# Cloudflare Access (Zero Trust) — aplicação da clínica AINDA NÃO EXISTE.
+# Será criada depois do deploy do staging (time facin, destinos
+# /api/owner/* + /painel*, Google + One-time PIN). Até lá, o placeholder
+# abaixo conta como "Access não configurado" (ver lib/access.ts e
+# lib/auth.ts) e o painel segue em modo piloto aberto até o PIN existir.
+# NUNCA inventar um AUD: cada aplicação tem o seu, criado no dashboard.
+CF_ACCESS_TEAM_DOMAIN = "facin.cloudflareaccess.com"
+CF_ACCESS_AUD = "PREENCHER_APOS_ACCESS"
+
+# Serve o SPA (dist/) — /agendar cai no index.html via SPA fallback;
+# /api/* e /privacidade vão para o Worker primeiro.
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/privacidade"]
+not_found_handling = "single-page-application"
