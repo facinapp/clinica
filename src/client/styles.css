@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+/* Design system oficial do facin v1.0 — tokens exatos. Um único acento,
+   o verde. Proibido roxo de SaaS, gradiente neon, sombra colorida. */
+@theme {
+  --color-canvas: #F4F1EA;
+  --color-elevated: #FAF8F4;
+  --color-subtle: #E7E2D7;
+  --color-dark: #181715;
+  --color-brand: #12663D;
+  --color-brand-hover: #0D4F2F;
+  --color-tint: #E3F1EA;
+  --color-text-primary: #181715;
+  --color-text-secondary: #4A4640;
+  --color-text-muted: #57534C;
+  --color-border-hairline: #D4CEC2;
+  --color-border-strong: #B5AEA0;
+  --color-success-text: #0D4F2F;
+  --color-success-bg: #E3F1EA;
+  --color-warn-text: #78440A;
+  --color-warn-bg: #FBF0D9;
+  --color-warn-border: #D6A146;
+  --color-error-text: #8B1D1D;
+  --color-error-bg: #FBE6E4;
+  --color-error-border: #C8524B;
+  --font-sans: "Outfit", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+/* Componentes do design system: botão principal 52px, raio 12px, no
+   máximo 1 por tela; campos 52px, fundo elevated, borda strong, raio 12px,
+   rótulo sempre acima do campo. */
+.btn-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 52px;
+  border-radius: 12px;
+  background: var(--color-brand);
+  color: var(--color-canvas);
+  font-weight: 600;
+  font-size: 1rem;
+  border: none;
+  cursor: pointer;
+}
+.btn-primary:hover { background: var(--color-brand-hover); }
+.btn-primary:disabled { opacity: 0.5; cursor: default; }
+
+.btn-secondary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 52px;
+  border-radius: 12px;
+  background: var(--color-elevated);
+  color: var(--color-text-primary);
+  font-weight: 600;
+  font-size: 1rem;
+  border: 1px solid var(--color-border-strong);
+  cursor: pointer;
+}
+
+.field {
+  width: 100%;
+  height: 52px;
+  border-radius: 12px;
+  background: var(--color-elevated);
+  border: 1px solid var(--color-border-strong);
+  padding: 0 16px;
+  font-size: 1rem;
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+}
+.field:focus { outline: 2px solid var(--color-brand); outline-offset: 0; border-color: var(--color-brand); }
+
+.label {
+  display: block;
+  font-weight: 500;
+  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+  margin-bottom: 6px;
+}
+
+.card {
+  background: var(--color-elevated);
+  border: 1px solid var(--color-border-hairline);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}

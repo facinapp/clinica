@@ -1,77 +1,23 @@
 {
-  "name": "clinic-management",
+  "name": "@facinapp/clinica",
+  "private": true,
   "version": "1.0.0",
-  "description": "A blank template to get started with Payload 3.0",
-  "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "cross-env NODE_OPTIONS=\"--no-deprecation --max-old-space-size=8000\" next build",
-    "dev": "cross-env NODE_OPTIONS=--no-deprecation next dev",
-    "devsafe": "rm -rf .next && cross-env NODE_OPTIONS=--no-deprecation next dev",
-    "generate:importmap": "cross-env NODE_OPTIONS=--no-deprecation payload generate:importmap",
-    "generate:types": "cross-env NODE_OPTIONS=--no-deprecation payload generate:types",
-    "lint": "cross-env NODE_OPTIONS=--no-deprecation eslint .",
-    "payload": "cross-env NODE_OPTIONS=--no-deprecation payload",
-    "seed": "cross-env NODE_OPTIONS=\"--no-deprecation --import=tsx/esm\" tsx src/seed.ts",
-    "start": "cross-env NODE_OPTIONS=--no-deprecation next start",
-    "test": "pnpm run test:int",
-    "test:int": "cross-env NODE_OPTIONS=--no-deprecation vitest run --config ./vitest.config.mts"
+    "build": "vite build",
+    "dev": "vite",
+    "test": "node --experimental-strip-types --test 'src/**/*.test.ts'"
   },
   "dependencies": {
-    "@base-ui/react": "^1.5.0",
-    "@payloadcms/db-mongodb": "3.85.1",
-    "@payloadcms/next": "3.85.1",
-    "@payloadcms/richtext-lexical": "3.85.1",
-    "@payloadcms/ui": "3.85.1",
-    "class-variance-authority": "^0.7.1",
-    "clsx": "^2.1.1",
-    "cross-env": "^7.0.3",
-    "date-fns": "^4.4.0",
-    "dotenv": "16.4.7",
-    "graphql": "^16.8.1",
-    "lucide-react": "^1.17.0",
-    "next": "16.2.6",
-    "next-themes": "^0.4.6",
-    "payload": "3.85.1",
-    "react": "19.2.6",
-    "react-day-picker": "^10.0.1",
-    "react-dom": "19.2.6",
-    "recharts": "3.8.0",
-    "resend": "^6.17.2",
-    "shadcn": "^4.11.0",
-    "sharp": "0.34.2",
-    "sonner": "^2.0.7",
-    "tailwind-merge": "^3.6.0",
-    "tw-animate-css": "^1.4.0"
+    "hono": "^4.6.0",
+    "preact": "^10.25.0",
+    "tailwindcss": "^4.2.2"
   },
   "devDependencies": {
-    "@playwright/test": "1.58.2",
-    "@tailwindcss/postcss": "^4.3.0",
-    "@testing-library/react": "16.3.0",
-    "@types/node": "22.19.9",
-    "@types/react": "19.2.14",
-    "@types/react-dom": "19.2.3",
-    "@vitejs/plugin-react": "4.5.2",
-    "eslint": "^9.16.0",
-    "eslint-config-next": "16.2.6",
-    "jsdom": "28.0.0",
-    "postcss": "^8.5.15",
-    "prettier": "^3.4.2",
-    "tailwindcss": "^4.3.0",
-    "tsx": "4.21.0",
-    "typescript": "5.7.3",
-    "vite-tsconfig-paths": "6.0.5",
-    "vitest": "4.0.18"
-  },
-  "engines": {
-    "node": "^18.20.2 || >=20.9.0",
-    "pnpm": "^9 || ^10"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "sharp",
-      "esbuild",
-      "unrs-resolver"
-    ]
+    "@preact/preset-vite": "^2.9.0",
+    "@tailwindcss/vite": "^4.2.2",
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0",
+    "wrangler": "^4.0.0"
   }
 }
