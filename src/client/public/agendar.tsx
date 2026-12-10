@@ -139,7 +139,7 @@ export function Agendar() {
             </p>
           )}
           <p style={{ margin: "8px 0 0", color: "#4A4640" }}>
-            Total: {formatBRL(sucesso.total)} — pague na clínica.
+            Total: {formatBRL(sucesso.total)}. Pague na clínica.
           </p>
         </div>
         {sucesso.pix_payload && (

@@ -36,7 +36,7 @@ export const PRIVACIDADE_HTML = `<!doctype html>
 <main>
   <p class="marca">facin.app</p>
   <h1>Política de Privacidade</h1>
-  <p>clinica.facin.app é a plataforma de gestão para clínicas, com prontuário, fila de atendimento e observação.</p>
+  <p>clinica.facin.app guarda a fila, o prontuário e a observação da clínica.</p>
 
   <h2>Dados que coletamos</h2>
   <ul>

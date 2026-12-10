@@ -504,7 +504,7 @@ test("API: privacidade HTML com abertura do segmento", async () => {
   const res = await app.request("/privacidade", {}, env);
   assert.equal(res.status, 200);
   const html = await res.text();
-  assert.ok(html.includes("clinica.facin.app é a plataforma de gestão para clínicas"));
+  assert.ok(html.includes("clinica.facin.app guarda a fila, o prontuário e a observação da clínica"));
   assert.ok(html.includes("prontuário"));
 });
 

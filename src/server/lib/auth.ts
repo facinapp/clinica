@@ -13,9 +13,13 @@
  * Com CF_ACCESS_AUD="PREENCHER_APOS_ACCESS" (placeholder, aplicação
  * ainda não criada), o Access conta como não configurado.
  *
- * `requireOwnerStrict` é para as rotas do dono mais sensíveis
- * (`/api/owner/*`): com o Access configurado, só o JWT do Access entra;
- * sem Access configurado, só o token do PIN entra. Nunca modo piloto.
+ * `requireOwnerStrict` é a guarda de `/api/owner/*`. O Access protege as
+ * páginas do painel; a API aceita QUALQUER credencial válida: JWT do
+ * Access OU token do dono (conta e-mail/senha ou sessão por PIN),
+ * validado com o jwt_secret da linha owner_auth do tenant. Sem
+ * credencial válida e com o Access configurado, 401. Nunca modo aberto
+ * nesse caso. O tenant do token precisa ser o tenant resolvido (header
+ * ou query explícitos não podem apontar para outro tenant).
  */
 import { get, run } from "../db.ts";
 import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, isValidPin } from "./owner-crypto.ts";
@@ -151,16 +155,71 @@ export async function requireOwner(
   return verifyOwner(c);
 }
 
+type OwnerCtx = {
+  env?: Record<string, unknown>;
+  req?: {
+    header?: (name: string) => string | undefined;
+    query?: (name: string) => string | undefined | null;
+  };
+  set?: (key: string, value: unknown) => void;
+};
+
+const TENANT_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+/** Tenant explícito na URL (?tenant=) ou no header x-facin-tenant. */
+function explicitRequestTenant(c: OwnerCtx): string | null {
+  try {
+    const fromQuery = c.req?.query?.("tenant");
+    if (typeof fromQuery === "string" && TENANT_RE.test(fromQuery)) return fromQuery;
+  } catch { /* sem query */ }
+  const fromHeader = c.req?.header?.("x-facin-tenant");
+  if (typeof fromHeader === "string" && TENANT_RE.test(fromHeader)) return fromHeader;
+  return null;
+}
+
 /**
- * Guarda estrita para `/api/owner/*`: com Access configurado, só o JWT
- * do Access entra. Sem Access, vale o mesmo que verifyOwner.
+ * Valida só o Bearer do dono (conta ou PIN) contra o jwt_secret da linha
+ * owner_auth. Sem modo aberto. Se a requisição nomeia outro tenant
+ * (header ou query), recusa.
  */
-export async function requireOwnerStrict(
-  c: { env?: Record<string, unknown>; req?: { header?: (name: string) => string | undefined } },
-): Promise<OwnerClaims | null> {
-  const tenant = tenantId(c);
+async function verifyOwnerBearer(c: OwnerCtx): Promise<OwnerClaims | null> {
+  const auth = c.req?.header?.("authorization") ?? "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!token) return null;
+  const payload = parseOwnerToken(token);
+  const claimTenant = payload?.tenant ?? "";
+  if (!TENANT_RE.test(claimTenant)) return null;
+  const explicit = explicitRequestTenant(c);
+  if (explicit && explicit !== claimTenant) return null;
+  const row = await getOwnerAuth(claimTenant);
+  const secrets: string[] = [];
+  if (row?.jwt_secret) secrets.push(row.jwt_secret);
+  const env = envSecret(c);
+  if (env && !secrets.includes(env)) secrets.push(env);
+  for (const secret of secrets) {
+    if (await verifyOwnerToken(token, secret, claimTenant)) {
+      try { c.set?.("tenantId", claimTenant); } catch { /* contexto sem Variables */ }
+      return { tenant: claimTenant, iss: "pin" };
+    }
+  }
+  return null;
+}
+
+/**
+ * Guarda de `/api/owner/*`: JWT do Access válido OU token do dono
+ * (conta/PIN) validado com o jwt_secret do tenant. Sem credencial e com
+ * o Access configurado, null (401). Sem Access e sem PIN, o modo piloto
+ * histórico segue (a suíte e o staging antes do PIN). Com Access ligado,
+ * nunca modo aberto.
+ */
+export async function requireOwnerStrict(c: OwnerCtx): Promise<OwnerClaims | null> {
   const access = await verifyAccessRequest(c);
-  if (access) return { tenant, email: access.email, iss: access.iss };
+  if (access) {
+    const tenant = tenantId(c);
+    return { tenant, email: access.email, iss: access.iss };
+  }
+  const bearer = await verifyOwnerBearer(c);
+  if (bearer) return bearer;
   if (accessConfigured(c)) return null;
   return verifyOwner(c);
 }

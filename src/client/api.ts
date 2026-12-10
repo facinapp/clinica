@@ -27,19 +27,44 @@ export function getTenant(): string | null {
   }
 }
 
+function textoErro(status: number, data: unknown): string {
+  const bruto = (data as { error?: unknown })?.error;
+  const msg = typeof bruto === "string" ? bruto.trim() : "";
+  const ingles = /\b(error|failed|unauthorized|forbidden|not found|internal|invalid|required|bad request)\b/i.test(msg);
+  if (msg && !ingles) return msg;
+  if (status === 401) return "Entre de novo para continuar.";
+  if (status === 403) return "Você não pode fazer isso.";
+  if (status === 404) return "Não encontramos o que você pediu.";
+  if (status === 409) return "Esse horário já está ocupado ou o registro já existe.";
+  return "Não foi possível concluir. Tente de novo.";
+}
+
+export function mensagemErro(err: unknown): string {
+  const raw = err instanceof Error ? err.message : "";
+  if (!raw || /failed to fetch|networkerror|load failed|network request failed/i.test(raw)) {
+    return "Sem conexão. Tente de novo.";
+  }
+  return raw;
+}
+
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   const token = getToken();
+  const tenant = getTenant();
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (token) headers.authorization = `Bearer ${token}`;
-  const res = await fetch(path, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Erro ${res.status}`);
+  if (tenant) headers["x-facin-tenant"] = tenant;
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Sem conexão. Tente de novo.");
   }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(textoErro(res.status, data));
   return data as T;
 }
 
