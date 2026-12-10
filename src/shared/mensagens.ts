@@ -68,7 +68,7 @@ export function retornoMessage(opts: {
     ? `faz ${Math.round(opts.diasSemVisita / 30)} ${Math.round(opts.diasSemVisita / 30) === 1 ? "mês" : "meses"}`
     : `faz ${opts.diasSemVisita} dias`;
   return (
-    `Oi, ${primeiroNome(opts.clientName)}! Aqui é da ${opts.shopName} — ${dias} que você não aparece. ` +
+    `Oi, ${primeiroNome(opts.clientName)}! Aqui é da ${opts.shopName}. ${dias.charAt(0).toUpperCase()}${dias.slice(1)} que você não aparece. ` +
     `Que tal marcar um retorno essa semana?`
   );
 }

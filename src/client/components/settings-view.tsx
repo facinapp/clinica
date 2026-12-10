@@ -1,6 +1,8 @@
-/** Configurações da clínica — expediente, lembretes e sinal. */
 import { useEffect, useState } from "preact/hooks";
-import { api } from "../api";
+import { api, mensagemErro } from "../api";
+import { useResource } from "../lib/use-resource";
+import { Card } from "./ui/card";
+import { ScreenState } from "./ui/screen-state";
 
 interface Settings {
   nome: string;
@@ -17,29 +19,46 @@ interface Settings {
 }
 
 export function SettingsView() {
+  const recurso = useResource(() => api<Settings>("GET", "/api/settings"), "ajustes");
   const [s, setS] = useState<Settings | null>(null);
   const [slug, setSlug] = useState("");
+  const [senha, setSenha] = useState("");
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
+  const base = s ?? recurso.data;
 
   useEffect(() => {
-    api<Settings>("GET", "/api/settings")
-      .then(setS)
-      .catch((e) => setErro(e.message));
+    if (recurso.data) setS(recurso.data);
+  }, [recurso.data]);
+
+  useEffect(() => {
     api<{ tenant: string }>("GET", "/api/auth/me")
       .then((d) => setSlug(d.tenant))
       .catch(() => {});
   }, []);
 
   async function salvar() {
-    if (!s) return;
+    if (!base) return;
     setErro("");
     setOk("");
     try {
-      await api("PUT", "/api/settings", s);
-      setOk("Configurações salvas.");
+      const salvo = await api<{ settings: Settings }>("PUT", "/api/settings", base);
+      setS(salvo.settings);
+      setOk("Ajustes salvos.");
     } catch (e) {
-      setErro((e as Error).message);
+      setErro(mensagemErro(e));
+    }
+  }
+
+  async function trocarSenha() {
+    setErro("");
+    setOk("");
+    try {
+      await api("PUT", "/api/auth/senha", { senha });
+      setSenha("");
+      setOk("Senha da conta atualizada.");
+    } catch (e) {
+      setErro(mensagemErro(e));
     }
   }
 
@@ -51,122 +70,84 @@ export function SettingsView() {
       setSlug(d.tenant);
       setOk(`Endereço atualizado: /p/${d.tenant}`);
     } catch (e) {
-      setErro((e as Error).message);
+      setErro(mensagemErro(e));
     }
   }
 
-  if (!s) return <p style={{ color: "#57534C" }}>Carregando...</p>;
-
   return (
-    <div>
-      <h1 style={{ fontSize: 24, margin: "0 0 16px" }}>Ajustes</h1>
-      {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
-      {ok && <p style={{ color: "#0D4F2F", background: "#E3F1EA", padding: 12, borderRadius: 12 }}>{ok}</p>}
-
-      <label class="label">Nome da clínica</label>
-      <input class="field" value={s.nome} onInput={(e) => setS({ ...s, nome: (e.target as HTMLInputElement).value })} />
-
-      <label class="label" style={{ marginTop: 12 }}>WhatsApp</label>
-      <input class="field" value={s.whatsapp} onInput={(e) => setS({ ...s, whatsapp: (e.target as HTMLInputElement).value })} />
-
-      <label class="label" style={{ marginTop: 12 }}>Endereço</label>
-      <input class="field" value={s.endereco} onInput={(e) => setS({ ...s, endereco: (e.target as HTMLInputElement).value })} />
-
-      <label class="label" style={{ marginTop: 12 }}>Antecedência mínima (min)</label>
-      <input
-        class="field font-mono"
-        type="number"
-        value={s.antecedencia_minima_min}
-        onInput={(e) => setS({ ...s, antecedencia_minima_min: Number((e.target as HTMLInputElement).value) })}
-      />
-
-      <label class="label" style={{ marginTop: 12 }}>Intervalo entre horários (min)</label>
-      <input
-        class="field font-mono"
-        type="number"
-        value={s.intervalo_min}
-        onInput={(e) => setS({ ...s, intervalo_min: Number((e.target as HTMLInputElement).value) })}
-      />
-
-      <label class="label" style={{ marginTop: 12 }}>Dias para "Hora de voltar"</label>
-      <input
-        class="field font-mono"
-        type="number"
-        value={s.retorno_dias}
-        onInput={(e) => setS({ ...s, retorno_dias: Number((e.target as HTMLInputElement).value) })}
-      />
-
-      <label class="label" style={{ marginTop: 12 }}>Sinal</label>
-      <select
-        class="field"
-        value={s.sinal_tipo}
-        onChange={(e) => setS({ ...s, sinal_tipo: (e.target as HTMLSelectElement).value })}
-      >
-        <option value="nenhum">Sem sinal</option>
-        <option value="fixo">Valor fixo (R$)</option>
-        <option value="percentual">Percentual (%)</option>
-      </select>
-      {s.sinal_tipo !== "nenhum" && (
-        <>
-          <label class="label" style={{ marginTop: 12 }}>Valor do sinal</label>
-          <input
-            class="field font-mono"
-            type="number"
-            value={s.sinal_valor}
-            onInput={(e) => setS({ ...s, sinal_valor: Number((e.target as HTMLInputElement).value) })}
-          />
-        </>
-      )}
-
-      <h2 style={{ fontSize: 19, margin: "24px 0 12px" }}>Expediente</h2>
-      {(s.dias_semana ?? []).map((nome, i) => {
-        const dia = s.horarios[String(i)] ?? { aberto: false, inicio: "07:00", fim: "19:00" };
-        return (
-          <div key={i} class="card" style={{ marginBottom: 8 }}>
-            <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <input
-                type="checkbox"
-                checked={dia.aberto}
-                onChange={(e) => {
-                  const horarios = { ...s.horarios, [String(i)]: { ...dia, aberto: (e.target as HTMLInputElement).checked } };
-                  setS({ ...s, horarios });
-                }}
-              />
-              <span style={{ fontWeight: 600 }}>{nome}</span>
-            </label>
-            {dia.aberto && (
-              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                <input
-                  class="field font-mono"
-                  style={{ flex: 1 }}
-                  value={dia.inicio}
-                  onInput={(e) => {
-                    const horarios = { ...s.horarios, [String(i)]: { ...dia, inicio: (e.target as HTMLInputElement).value } };
-                    setS({ ...s, horarios });
-                  }}
-                />
-                <input
-                  class="field font-mono"
-                  style={{ flex: 1 }}
-                  value={dia.fim}
-                  onInput={(e) => {
-                    const horarios = { ...s.horarios, [String(i)]: { ...dia, fim: (e.target as HTMLInputElement).value } };
-                    setS({ ...s, horarios });
-                  }}
-                />
-              </div>
+    <section>
+      <h1 class="screen-title">Ajustes</h1>
+      <p class="screen-lead">Nome da clínica, expediente, sinal e a senha da conta.</p>
+      <ScreenState carregando={recurso.carregando && !base} erro={recurso.erro && !base ? recurso.erro : ""} onRetry={recurso.reload} vazio={false}>
+        {base && (
+          <>
+            {erro && <p class="banner-erro" role="alert">{erro}</p>}
+            {ok && <p class="banner-ok" role="status">{ok}</p>}
+            <label class="label" htmlFor="nome-clinica">Nome da clínica</label>
+            <input id="nome-clinica" class="field" value={base.nome} onInput={(e) => setS({ ...base, nome: (e.target as HTMLInputElement).value })} />
+            <label class="label" htmlFor="zap">WhatsApp</label>
+            <input id="zap" class="field" value={base.whatsapp} onInput={(e) => setS({ ...base, whatsapp: (e.target as HTMLInputElement).value })} />
+            <label class="label" htmlFor="end">Endereço</label>
+            <input id="end" class="field" value={base.endereco} onInput={(e) => setS({ ...base, endereco: (e.target as HTMLInputElement).value })} />
+            <label class="label" htmlFor="antec">Antecedência mínima (minutos)</label>
+            <input id="antec" class="field font-mono" type="number" value={base.antecedencia_minima_min} onInput={(e) => setS({ ...base, antecedencia_minima_min: Number((e.target as HTMLInputElement).value) })} />
+            <label class="label" htmlFor="intervalo">Intervalo entre horários (minutos)</label>
+            <input id="intervalo" class="field font-mono" type="number" value={base.intervalo_min} onInput={(e) => setS({ ...base, intervalo_min: Number((e.target as HTMLInputElement).value) })} />
+            <label class="label" htmlFor="retorno-dias">Dias para a lista Hora de voltar</label>
+            <input id="retorno-dias" class="field font-mono" type="number" value={base.retorno_dias} onInput={(e) => setS({ ...base, retorno_dias: Number((e.target as HTMLInputElement).value) })} />
+            <label class="label" htmlFor="sinal">Sinal</label>
+            <select id="sinal" class="field" value={base.sinal_tipo} onChange={(e) => setS({ ...base, sinal_tipo: (e.target as HTMLSelectElement).value })}>
+              <option value="nenhum">Sem sinal</option>
+              <option value="fixo">Valor fixo (R$)</option>
+              <option value="percentual">Percentual (%)</option>
+            </select>
+            {base.sinal_tipo !== "nenhum" && (
+              <>
+                <label class="label" htmlFor="sinal-valor">Valor do sinal</label>
+                <input id="sinal-valor" class="field font-mono" type="number" value={base.sinal_valor} onInput={(e) => setS({ ...base, sinal_valor: Number((e.target as HTMLInputElement).value) })} />
+              </>
             )}
-          </div>
-        );
-      })}
+            <h2 class="section-title">Expediente</h2>
+            {(base.dias_semana ?? []).map((nome, i) => {
+              const dia = base.horarios[String(i)] ?? { aberto: false, inicio: "07:00", fim: "19:00" };
+              return (
+                <Card key={nome} style={{ marginBottom: 8 }}>
+                  <label class="check-row" style={{ margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={dia.aberto}
+                      onChange={(e) => {
+                        const horarios = { ...base.horarios, [String(i)]: { ...dia, aberto: (e.target as HTMLInputElement).checked } };
+                        setS({ ...base, horarios });
+                      }}
+                    />
+                    {nome}
+                  </label>
+                  {dia.aberto && (
+                    <div class="split" style={{ marginTop: 8 }}>
+                      <input class="field font-mono" value={dia.inicio} onInput={(e) => setS({ ...base, horarios: { ...base.horarios, [String(i)]: { ...dia, inicio: (e.target as HTMLInputElement).value } } })} />
+                      <input class="field font-mono" value={dia.fim} onInput={(e) => setS({ ...base, horarios: { ...base.horarios, [String(i)]: { ...dia, fim: (e.target as HTMLInputElement).value } } })} />
+                    </div>
+                  )}
+                </Card>
+              );
+            })}
+            <button type="button" class="btn-primary" onClick={salvar}>Salvar ajustes</button>
 
-      <button class="btn-primary" style={{ marginTop: 16 }} onClick={salvar}>Salvar</button>
+            <h2 class="section-title">Senha da conta</h2>
+            <p class="row-detail">Quem esqueceu a senha entra com o PIN e define outra aqui.</p>
+            <label class="label" htmlFor="nova-senha">Nova senha</label>
+            <input id="nova-senha" class="field" type="password" value={senha} onInput={(e) => setSenha((e.target as HTMLInputElement).value)} />
+            <button type="button" class="btn-secondary" onClick={trocarSenha}>Definir senha</button>
 
-      <h2 style={{ fontSize: 19, margin: "28px 0 12px" }}>Endereço público</h2>
-      <p style={{ color: "#57534C", fontSize: 14 }}>Link da clínica: /p/{slug || "..."}</p>
-      <label class="label">Slug</label>
-      <input class="field" value={slug} onInput={(e) => setSlug((e.target as HTMLInputElement).value)} />
-      <button class="btn-secondary" style={{ marginTop: 12 }} onClick={trocarSlug}>Trocar endereço</button>
-    </div>
+            <h2 class="section-title">Endereço público</h2>
+            <p class="row-detail">Página da clínica: /p/{slug || "..."}</p>
+            <label class="label" htmlFor="slug">Endereço</label>
+            <input id="slug" class="field" value={slug} onInput={(e) => setSlug((e.target as HTMLInputElement).value)} />
+            <button type="button" class="btn-secondary" onClick={trocarSlug}>Trocar endereço</button>
+          </>
+        )}
+      </ScreenState>
+    </section>
   );
 }

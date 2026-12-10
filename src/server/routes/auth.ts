@@ -2,9 +2,10 @@
  * Auth de tenants — cadastro de clínicas, login e Google.
  */
 import { Hono } from "hono";
-import { get, run } from "../db.ts";
+import { get, query, run } from "../db.ts";
 import { tenantId, slugifyTenant, isValidTenantSlug } from "../lib/tenancy.ts";
 import { verifyAccessRequest } from "../lib/access.ts";
+import { requireOwner } from "../lib/auth.ts";
 import { signOwnerToken, hashPin, verifyPin } from "../lib/owner-crypto.ts";
 import { seedTenant } from "../seed.ts";
 import { getSettings } from "../lib/settings.ts";
@@ -181,6 +182,24 @@ authRoutes.post("/api/auth/slug", async (c) => {
     await run(`UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, [slug, tenant]).catch(() => null);
   }
   return c.json({ ok: true, tenant: slug });
+});
+
+authRoutes.put("/api/auth/senha", async (c) => {
+  const owner = await requireOwner(c);
+  if (!owner) return c.json({ error: "Login necessário." }, 401);
+  const body = await c.req.json().catch(() => null) as { senha?: string } | null;
+  const senha = String(body?.senha ?? "");
+  if (senha.length < 6) return c.json({ error: "A senha precisa de pelo menos 6 caracteres." }, 400);
+  const contas = await query<{ email: string }>(
+    "SELECT email FROM tenant_contas WHERE tenant_id = ?",
+    [owner.tenant],
+  );
+  if (contas.length === 0) {
+    return c.json({ error: "Esta clínica ainda não tem conta com e-mail. Crie a conta na entrada do painel." }, 400);
+  }
+  const hash = await hashPin(senha);
+  await run("UPDATE tenant_contas SET senha_hash = ? WHERE tenant_id = ?", [hash, owner.tenant]);
+  return c.json({ ok: true });
 });
 
 authRoutes.get("/api/auth/me", async (c) => {
