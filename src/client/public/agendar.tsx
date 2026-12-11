@@ -58,6 +58,7 @@ export function Agendar() {
   const [termo, setTermo] = useState(false);
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(false);
+  const [marca, setMarca] = useState("");
   const [sucesso, setSucesso] = useState<null | {
     identifier: string; total: number; sinal_valor: number; pix_payload: string; atendimento: Atendimento | null;
   }>(null);
@@ -65,6 +66,9 @@ export function Agendar() {
   const qs = tenantParam ? `?tenant=${encodeURIComponent(tenantParam)}` : "";
 
   useEffect(() => {
+    api<{ mostrar_marca?: boolean; marca?: string }>("GET", `/api/public/loja${qs}`)
+      .then((d) => setMarca(d.mostrar_marca === false ? "" : (d.marca ?? "")))
+      .catch(() => {});
     api<{ tipos: TipoAtendimento[] }>("GET", `/api/public/tipos${qs}`)
       .then((d) => setTipos(d.tipos))
       .catch((e) => setErro(e.message));
@@ -166,6 +170,7 @@ export function Agendar() {
         <p style={{ marginTop: 16, textAlign: "center" }}>
           <a href="/" style={{ color: "#12663D" }}>Voltar</a>
         </p>
+        {marca && <p class="marca-linha" style={{ textAlign: "center" }}>{marca}</p>}
       </div>
     );
   }

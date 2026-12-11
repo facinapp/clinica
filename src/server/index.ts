@@ -10,6 +10,7 @@ import { settingsRoutes } from "./routes/settings.ts";
 import { lembretesRoutes } from "./routes/lembretes.ts";
 import { retencaoRoutes } from "./routes/retencao.ts";
 import { mensagensRoutes } from "./routes/mensagens.ts";
+import { planoRoutes } from "./routes/plano.ts";
 import { registerPrivacidadeRoute } from "./routes/privacidade.ts";
 
 export type Env = {
@@ -85,6 +86,7 @@ export function createApp(): Hono<Env> {
   app.route("/", lembretesRoutes);
   app.route("/", retencaoRoutes);
   app.route("/", mensagensRoutes);
+  app.route("/", planoRoutes);
 
   return app;
 }

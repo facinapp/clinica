@@ -9,7 +9,7 @@ function isoOf(d: Date): string {
 
 function nextWorkday(): string {
   const d = new Date();
-  do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0);
+  do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0 || d.getDay() === 6);
   return isoOf(d);
 }
 

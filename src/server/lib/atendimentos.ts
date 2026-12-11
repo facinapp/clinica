@@ -338,6 +338,10 @@ export async function transitionAtendimento(
       id, tenant,
     ],
   );
+  if (to === "concluido" && atual.status !== "concluido") {
+    const { registrarConclusao } = await import("./plg.ts");
+    await registrarConclusao(tenant, id);
+  }
   const updated = await getAtendimento(tenant, id);
   return { ok: true, atendimento: updated ?? undefined };
 }

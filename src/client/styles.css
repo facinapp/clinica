@@ -344,6 +344,31 @@ button.card, .card-btn {
 }
 .pub-foot a { color: var(--color-brand); }
 .pub-foot p { margin: 8px 0 0; }
+.marca-linha { margin: 0 0 8px; font-weight: 650; color: var(--color-brand); }
+.plano-banner {
+  width: 100%;
+  margin: 8px 0 4px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border-hairline);
+  background: var(--color-elevated);
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  min-height: 48px;
+}
+.plano-banner.fase-aviso, .plano-banner.fase-carencia { background: var(--color-warn-bg); border-color: var(--color-warn-border); }
+.plano-banner.fase-pausado { background: var(--color-error-bg); border-color: var(--color-error-border); }
+.plano-banner.fase-pago { background: var(--color-tint); border-color: transparent; }
+.plano-kicker { display: block; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-text-muted); }
+.plano-texto { display: block; margin-top: 4px; font-weight: 600; line-height: 1.35; }
+.meter { display: block; height: 8px; margin-top: 10px; border-radius: 999px; background: var(--color-subtle); overflow: hidden; }
+.meter-fill { display: block; height: 100%; background: var(--color-brand); border-radius: 999px; }
+.plano-grid { display: grid; gap: 10px; margin-top: 16px; }
+.proposta { margin: 8px 0 16px; padding-left: 18px; color: var(--color-text-secondary); }
+.proposta li { margin: 6px 0; }
+.recurso-pago { margin-top: 12px; }
 .label { margin-top: 12px; }
 .field + .btn-primary, .area + .btn-primary, .check-row + .btn-primary { margin-top: 16px; }
 .btn-secondary { margin-top: 8px; }

@@ -19,7 +19,9 @@ export type Rota =
   | { nome: "tipo"; id: number }
   | { nome: "retorno" }
   | { nome: "mensagens" }
-  | { nome: "ajustes" };
+  | { nome: "ajustes" }
+  | { nome: "plano" }
+  | { nome: "relatorios" };
 
 export type Ir = (rota: Rota) => void;
 
@@ -34,7 +36,9 @@ export type Modulo =
   | "tipos"
   | "retorno"
   | "mensagens"
-  | "ajustes";
+  | "ajustes"
+  | "plano"
+  | "relatorios";
 
 export const MODULOS: Array<{ nome: Modulo; label: string }> = [
   { nome: "hoje", label: "Hoje" },
@@ -48,6 +52,8 @@ export const MODULOS: Array<{ nome: Modulo; label: string }> = [
   { nome: "retorno", label: "Hora de voltar" },
   { nome: "mensagens", label: "Mensagens" },
   { nome: "ajustes", label: "Ajustes" },
+  { nome: "relatorios", label: "Relatórios" },
+  { nome: "plano", label: "Plano" },
 ];
 
 export function moduloDe(rota: Rota): Modulo {
