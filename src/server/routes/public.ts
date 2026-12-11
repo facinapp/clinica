@@ -13,6 +13,7 @@ import { getAtendimentoByIdentifier, findConflict, listAtendimentosForPaciente }
 import { carregarAtendimentoFila, gerarFilaParaAtendimento, limparFilaPendente } from "../lib/lembretes.ts";
 import { digitsOnly, isValidPhoneBR, isValidDateBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
+import { lerPlano } from "../lib/plg.ts";
 
 export const publicRoutes = new Hono();
 
@@ -21,6 +22,7 @@ publicRoutes.get("/api/public/loja", async (c) => {
   const tenant = tenantId(c);
   const settings = await getSettings(tenant);
   const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Clínica Piloto";
+  const plano = await lerPlano(tenant);
   return c.json({
     tenant,
     nome: settings.nome || shopName,
@@ -30,6 +32,8 @@ publicRoutes.get("/api/public/loja", async (c) => {
     pix: {
       configurado: Boolean(c.env?.FACIN_PIX_CHAVE && c.env?.FACIN_PIX_NOME && c.env?.FACIN_PIX_CIDADE),
     },
+    mostrar_marca: plano.mostrar_marca,
+    marca: plano.mostrar_marca ? plano.marca : "",
   });
 });
 
@@ -156,7 +160,7 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
     (c.env ?? {}) as Record<string, unknown>,
   );
   if (!result.ok) {
-    const status = String(result.error ?? "").includes("já tem atendimento") ? 409 : 400;
+    const status = result.bloqueado ? 403 : String(result.error ?? "").includes("já tem atendimento") ? 409 : 400;
     return c.json({ error: result.error }, status);
   }
   const settings = await getSettings(tenant);

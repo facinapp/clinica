@@ -12,6 +12,8 @@ interface Loja {
   whatsapp: string;
   endereco: string;
   horarios?: Record<string, Horario>;
+  mostrar_marca?: boolean;
+  marca?: string;
 }
 
 export function PaginaPublica(props: { tenant?: string }) {
@@ -93,6 +95,7 @@ export function PaginaPublica(props: { tenant?: string }) {
       )}
 
       <footer class="pub-foot">
+        {loja?.mostrar_marca !== false && loja?.marca && <p class="marca-linha">{loja.marca}</p>}
         <p>clinica.facin.app. Fila, prontuário e observação para clínicas.</p>
         <p>
           <a href="/privacidade">Política de Privacidade</a>

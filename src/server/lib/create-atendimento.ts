@@ -40,6 +40,7 @@ export interface CreateAtendimentoResult {
   sinalValor?: number;
   sinalPix?: string;
   pixPayload?: string;
+  bloqueado?: boolean;
 }
 
 interface TipoRow {
@@ -67,6 +68,10 @@ export async function createAtendimento(
   now: Date = new Date(),
 ): Promise<CreateAtendimentoResult> {
   const tenant = input.tenant;
+  const { podeCriarAtendimento, MSG_PAUSA_CRIACAO } = await import("./plg.ts");
+  if (!(await podeCriarAtendimento(tenant, now))) {
+    return { ok: false, error: MSG_PAUSA_CRIACAO, bloqueado: true };
+  }
   const nome = (input.nome ?? "").trim();
   const telefone = digitsOnly(input.telefone ?? "");
   const isEncaixe = input.isEncaixe === true;

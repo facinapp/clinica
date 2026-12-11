@@ -1,6 +1,9 @@
 import { api } from "../api";
 import { useResource } from "../lib/use-resource";
+import type { Ir } from "../nav";
+import { usePlano } from "../plano-context";
 import { Card } from "./ui/card";
+import { RecursoPago } from "./ui/recurso-pago";
 import { ScreenState } from "./ui/screen-state";
 
 interface Item {
@@ -11,12 +14,31 @@ interface Item {
   whatsapp_link: string;
 }
 
-export function RetornoView() {
+export function RetornoView(props: { ir: Ir }) {
+  const { plano } = usePlano();
+  const liberado = plano?.recursos.hora_de_voltar === true;
   const recurso = useResource(
-    () => api<{ retorno_dias: number; lista: Item[] }>("GET", "/api/retencao/retorno"),
-    "retorno",
+    () => liberado
+      ? api<{ retorno_dias: number; lista: Item[] }>("GET", "/api/retencao/retorno")
+      : Promise.resolve({ retorno_dias: 0, lista: [] as Item[] }),
+    liberado ? "retorno-on" : "retorno-off",
   );
   const lista = recurso.data?.lista ?? [];
+  if (!plano) {
+    return <section><h1 class="screen-title">Hora de voltar</h1><p class="screen-lead">Carregando...</p></section>;
+  }
+  if (!plano.recursos.hora_de_voltar) {
+    return (
+      <section>
+        <h1 class="screen-title">Hora de voltar</h1>
+        <RecursoPago
+          titulo="Hora de voltar no plano pago"
+          texto="Pacientes sem visita há tempo, com a mensagem pronta. O envio continua no seu celular. O prontuário de cada paciente segue aberto no grátis."
+          onVerPlano={() => props.ir({ nome: "plano" })}
+        />
+      </section>
+    );
+  }
   return (
     <section>
       <h1 class="screen-title">Hora de voltar</h1>

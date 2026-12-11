@@ -89,6 +89,8 @@ export async function registrarVisita(
       [forma, atendimentoId, tenant],
     );
     await criarFaturamentoDoAtendimento(tenant, atendimentoId, forma);
+    const { registrarConclusao } = await import("./plg.ts");
+    await registrarConclusao(tenant, atendimentoId);
   }
 
   const visita = await getVisita(tenant, Number(res.lastInsertRowid));

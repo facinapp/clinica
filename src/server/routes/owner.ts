@@ -178,7 +178,7 @@ ownerRoutes.post("/api/owner/atendimentos", async (c) => {
     (c.env ?? {}) as Record<string, unknown>,
   );
   if (!result.ok) {
-    const status = String(result.error ?? "").includes("já tem atendimento") ? 409 : 400;
+    const status = result.bloqueado ? 403 : String(result.error ?? "").includes("já tem atendimento") ? 409 : 400;
     return c.json({ error: result.error }, status);
   }
   if (!isEncaixe) {

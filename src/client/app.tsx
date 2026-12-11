@@ -15,10 +15,14 @@ import { PacientesLista } from "./components/pacientes-lista";
 import { ProfissionalDetalhe, ProfissionalForm, ProfissionaisLista } from "./components/profissionais-view";
 import { ProntuarioView, VisitaForm } from "./components/prontuario-view";
 import { RetornoView } from "./components/retorno-view";
+import { PlanoBanner } from "./components/plano-banner";
+import { PlanoView } from "./components/plano-view";
+import { RelatoriosView } from "./components/relatorios-view";
 import { SettingsView } from "./components/settings-view";
 import { TipoDetalhe, TipoForm, TiposLista } from "./components/tipos-view";
 import { Skeleton } from "./components/ui/skeleton";
 import { MODULOS, moduloDe, type Rota } from "./nav";
+import { PlanoProvider } from "./plano-context";
 
 export function App() {
   const [logado, setLogado] = useState(false);
@@ -56,6 +60,7 @@ export function App() {
 
   return (
     <div class="shell">
+      <PlanoProvider>
       <header class="topbar">
         <div>
           <p class="marca">facin</p>
@@ -69,6 +74,7 @@ export function App() {
           Sair
         </button>
       </header>
+      <PlanoBanner onAbrir={() => setRota({ nome: "plano" })} />
 
       {rota.nome === "hoje" && <HojeView ir={setRota} />}
       {rota.nome === "atendimentos" && <AtendimentosLista ir={setRota} />}
@@ -81,16 +87,18 @@ export function App() {
       {rota.nome === "prontuario" && <ProntuarioView ir={setRota} />}
       {rota.nome === "prontuario-visita" && <VisitaForm id={rota.id} ir={setRota} />}
       {rota.nome === "leitos" && <LeitosView />}
-      {rota.nome === "caixa" && <CaixaView />}
+      {rota.nome === "caixa" && <CaixaView ir={setRota} />}
       {rota.nome === "profissionais" && <ProfissionaisLista ir={setRota} />}
       {rota.nome === "profissional-novo" && <ProfissionalForm ir={setRota} />}
       {rota.nome === "profissional" && <ProfissionalDetalhe id={rota.id} ir={setRota} />}
       {rota.nome === "tipos" && <TiposLista ir={setRota} />}
       {rota.nome === "tipo-novo" && <TipoForm ir={setRota} />}
       {rota.nome === "tipo" && <TipoDetalhe id={rota.id} ir={setRota} />}
-      {rota.nome === "retorno" && <RetornoView />}
-      {rota.nome === "mensagens" && <MessagesView />}
+      {rota.nome === "retorno" && <RetornoView ir={setRota} />}
+      {rota.nome === "mensagens" && <MessagesView ir={setRota} />}
       {rota.nome === "ajustes" && <SettingsView />}
+      {rota.nome === "plano" && <PlanoView />}
+      {rota.nome === "relatorios" && <RelatoriosView ir={setRota} />}
 
       <nav class="module-nav" aria-label="Módulos da clínica">
         {MODULOS.map((m) => (
@@ -104,6 +112,7 @@ export function App() {
           </button>
         ))}
       </nav>
+      </PlanoProvider>
     </div>
   );
 }
