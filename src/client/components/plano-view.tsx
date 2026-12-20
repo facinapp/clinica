@@ -2,8 +2,10 @@ import { useState } from "preact/hooks";
 import { api, mensagemErro } from "../api";
 import { formatBRL } from "../lib/format";
 import { usePlano, type PlanoEstado } from "../plano-context";
+import { AssinarThelinkpays, useThelinkpays } from "./assinar-thelinkpays";
 
 export function PlanoView() {
+  const tlp = useThelinkpays();
   const { plano, carregando, erro, reload } = usePlano();
   const [aviso, setAviso] = useState("");
   const [salvando, setSalvando] = useState(false);
@@ -59,6 +61,8 @@ export function PlanoView() {
           <p class="row-detail">A marca some da página pública.</p>
         </article>
       </div>
+      <AssinarThelinkpays estado={tlp} />
+      {!tlp?.ligado && (<>
       <h2 class="section-title">Proposta de valor</h2>
       <p class="row-detail">Nada abaixo é cobrança. Os números aguardam a decisão do facin. A ativação é manual.</p>
       <ul class="proposta">
@@ -88,6 +92,7 @@ export function PlanoView() {
           </div>
         </div>
       )}
+      </>)}
     </section>
   );
 }

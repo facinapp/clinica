@@ -13,6 +13,9 @@ database_id = "daaa61ac-82fe-4581-aa96-41a53c5464cd"
 # FACIN_JWT_SECRET) ficam AUSENTES de propósito: sem elas o código opera em
 # modo piloto e Pix/WhatsApp simplesmente não aparecem.
 [vars]
+# Plano pago vendido no thelinkpays. A chave (THELINKPAYS_SECRET) é segredo
+# do Worker, nunca aqui.
+THELINKPAYS_URL = "https://thelinkpays.com"
 FACIN_TENANT_ID = "default"
 FACIN_SHOP_NAME = "Clínica Piloto"
 # Cloudflare Access (Zero Trust) — aplicação da clínica AINDA NÃO EXISTE.
