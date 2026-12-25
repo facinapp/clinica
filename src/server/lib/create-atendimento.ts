@@ -11,7 +11,9 @@
  * Consentimento (LGPD art. 11): o atendimento só é criado com o aceite
  * marcado pelo paciente (`termoAceito`), na agenda pública ou no painel (o
  * painel pergunta, não presume). A data e a hora do aceite ficam no
- * atendimento (`termo_aceito_em`) e no paciente (`consentimento_em`).
+ * atendimento (`termo_aceito_em`) e no paciente (`consentimento_em`). Na
+ * agenda pública, o paciente só ganha `consentimento_em` quando é criado
+ * ali; um paciente já cadastrado não tem o aceite gravado por terceiro.
  */
 import { get, run } from "../db.ts";
 import { digitsOnly, isValidDateBR, isValidTimeBR, isValidPhoneBR, minutesToTime } from "../../shared/format.ts";
@@ -166,13 +168,20 @@ export async function createAtendimento(
     // Só o painel corrige o nome de um paciente já cadastrado. Pela agenda
     // pública, quem digita o telefone de outra pessoa não troca o nome dela
     // (nem fica sabendo que o telefone já tem cadastro).
-    if (paciente.name !== nome && origemConsentimento === "painel") {
-      await run("UPDATE pacientes SET name = ? WHERE id = ? AND tenant_id = ?", [nome, paciente.id, tenant]);
+    if (origemConsentimento === "painel") {
+      if (paciente.name !== nome) {
+        await run("UPDATE pacientes SET name = ? WHERE id = ? AND tenant_id = ?", [nome, paciente.id, tenant]);
+      }
+      await run(
+        "UPDATE pacientes SET consentimento_em = datetime('now'), consentimento_origem = 'painel' WHERE id = ? AND tenant_id = ?",
+        [paciente.id, tenant],
+      );
     }
-    await run(
-      "UPDATE pacientes SET consentimento_em = datetime('now'), consentimento_origem = ? WHERE id = ? AND tenant_id = ?",
-      [origemConsentimento, paciente.id, tenant],
-    );
+    // Pela agenda pública o consentimento do paciente JÁ cadastrado não
+    // muda: quem marcou pode não ser o titular (só sabia o telefone), e um
+    // registro de aceite falso pesa contra a clínica (LGPD art. 8º §2º). O
+    // aceite de quem agendou fica só no atendimento (`termo_aceito_em`); o
+    // painel registra o do paciente quando ele confirmar.
   }
 
   const total = tipo.price;

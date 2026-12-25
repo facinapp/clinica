@@ -146,6 +146,19 @@ planoRoutes.get("/api/owner/caixa-avancado", async (c) => {
   });
 });
 
+/**
+ * Célula do CSV sem fórmula: o nome do paciente vem da agenda pública, e
+ * `=HYPERLINK(...)` ou `+cmd` virariam fórmula no Excel. Texto que começa
+ * com = + - @, tab ou CR ganha um apóstrofo na frente; célula com ; aspas
+ * ou quebra de linha vai entre aspas, com a aspa dobrada.
+ */
+export function celulaCsv(valor: unknown): string {
+  let texto = String(valor ?? "");
+  if (typeof valor !== "number" && /^[=+\-@\t\r]/.test(texto)) texto = `'${texto}`;
+  if (/[";\r\n]/.test(texto)) texto = `"${texto.replaceAll('"', '""')}"`;
+  return texto;
+}
+
 planoRoutes.get("/api/owner/caixa-avancado/export", async (c) => {
   if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
   const tenant = tenantId(c);
@@ -172,12 +185,12 @@ planoRoutes.get("/api/owner/caixa-avancado/export", async (c) => {
     csv.push([
       linha.numero,
       String(linha.created_at ?? "").slice(0, 10),
-      String(linha.paciente_name ?? "").replaceAll(";", ","),
+      linha.paciente_name,
       linha.status,
       linha.total,
       linha.pago,
       linha.saldo,
-    ].join(";"));
+    ].map(celulaCsv).join(";"));
   }
   return c.json({
     nome: `caixa-${janela.de}-a-${janela.ate}.csv`,

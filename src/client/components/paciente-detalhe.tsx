@@ -49,6 +49,18 @@ export function PacienteDetalhe(props: { id: number; ir: Ir }) {
     }
   }
 
+  // O paciente retirou a autorização (LGPD art. 8º §5º).
+  async function revogarConsentimento() {
+    setErro("");
+    if (!window.confirm("Registrar que o paciente revogou a autorização do uso dos dados?")) return;
+    try {
+      await api("DELETE", `/api/owner/pacientes/${props.id}/consentimento`);
+      recurso.reload();
+    } catch (e) {
+      setErro(mensagemErro(e));
+    }
+  }
+
   // Pedido do titular (LGPD art. 18): baixa tudo o que a clínica guarda dele.
   async function exportar() {
     setErro("");
@@ -108,7 +120,9 @@ export function PacienteDetalhe(props: { id: number; ir: Ir }) {
             <p class="row-detail">
               {p.consentimento_em
                 ? `Autorização dos dados registrada em ${p.consentimento_em} (${p.consentimento_origem === "painel" ? "na clínica" : "no agendamento"}).`
-                : "Autorização do uso dos dados ainda não registrada."}
+                : p.consentimento_origem === "revogado"
+                  ? "O paciente revogou a autorização do uso dos dados."
+                  : "Autorização do uso dos dados ainda não registrada."}
             </p>
             <div class="action-col">
               <button type="button" class="btn-primary" onClick={() => props.ir({ nome: "paciente-editar", id: p.id })}>
@@ -120,6 +134,11 @@ export function PacienteDetalhe(props: { id: number; ir: Ir }) {
               {!p.consentimento_em && (
                 <button type="button" class="btn-secondary" onClick={registrarConsentimento}>
                   Registrar autorização do paciente
+                </button>
+              )}
+              {p.consentimento_em && (
+                <button type="button" class="btn-secondary" onClick={revogarConsentimento}>
+                  Registrar revogação da autorização
                 </button>
               )}
               <button type="button" class="btn-secondary" onClick={exportar}>

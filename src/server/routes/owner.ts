@@ -11,15 +11,12 @@
  * paciente só é gravado com o aceite marcado no painel, nunca presumido.
  */
 import { Hono } from "hono";
-import { get, query, run } from "../db.ts";
+import { batch, get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
 import {
   requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta,
 } from "../lib/auth.ts";
-import {
-  LIMITE_CONTA, LIMITE_IP, ipDoPedido, segundosBloqueado, registrarTentativa,
-  limparTentativas, mensagemBloqueio,
-} from "../core/limite.ts";
+import { LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio } from "../core/limite.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import { createAtendimento, checkIn, cancelAtendimento } from "../lib/create-atendimento.ts";
 import {
@@ -76,16 +73,15 @@ ownerRoutes.post("/api/owner/setup", async (c) => {
 ownerRoutes.post("/api/owner/login", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
-  const chaves = [`pin:${tenant}`, `ip:${ipDoPedido(c)}`];
-  const espera = await segundosBloqueado(chaves);
+  const chaveConta = `pin:${tenant}`;
+  // Conta a tentativa ANTES de conferir o PIN (numa instrução só do D1):
+  // 30 PINs em paralelo não passam das 5 tentativas. Cada bloqueio seguido
+  // dobra (15 min, 30 min, 1 h... até 24 h).
+  const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const result = await loginOwnerPin(c, tenant, String(body?.pin ?? ""));
-  if (!result.ok) {
-    await registrarTentativa(chaves[0], LIMITE_CONTA);
-    await registrarTentativa(chaves[1], LIMITE_IP);
-    return c.json({ error: result.error }, 401);
-  }
-  await limparTentativas(chaves[0]);
+  if (!result.ok) return c.json({ error: result.error }, 401);
+  await limparTentativas(chaveConta);
   return c.json({ ok: true, token: result.token, tenant });
 });
 
@@ -384,6 +380,23 @@ ownerRoutes.post("/api/owner/pacientes/:id/consentimento", async (c) => {
 });
 
 /**
+ * Revogação do consentimento (LGPD art. 8º §5º), como a /privacidade
+ * promete: o aceite deixa de valer e fica registrado como revogado. O
+ * paciente continua cadastrado (o prontuário tem guarda legal); para apagar
+ * tudo, use a exclusão.
+ */
+ownerRoutes.delete("/api/owner/pacientes/:id/consentimento", async (c) => {
+  if (!(await guard(c as never))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c as never);
+  const res = await run(
+    "UPDATE pacientes SET consentimento_em = '', consentimento_origem = 'revogado', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
+    [Number(c.req.param("id")), tenant],
+  );
+  if (!res.changes) return c.json({ error: "Paciente não encontrado." }, 404);
+  return c.json({ ok: true });
+});
+
+/**
  * Tudo o que a clínica guarda de um paciente, em JSON, para atender um
  * pedido do titular (LGPD art. 18): cadastro, consentimento, atendimentos,
  * prontuário, internações, faturamento, lembretes e mensagens.
@@ -456,8 +469,7 @@ ownerRoutes.get("/api/owner/pacientes/:id/exportar", async (c) => {
 
 /**
  * Apaga o paciente e TODOS os registros dele nesta clínica (pedido de
- * exclusão do titular). Apaga primeiro os filhos e por último o paciente:
- * se algo falhar no meio, o paciente continua na lista e dá para repetir.
+ * exclusão do titular), numa transação só (D1 batch).
  * Pede `{ "confirmar": true }` no corpo.
  */
 ownerRoutes.delete("/api/owner/pacientes/:id", async (c) => {
@@ -470,21 +482,24 @@ ownerRoutes.delete("/api/owner/pacientes/:id", async (c) => {
   if (!paciente) return c.json({ error: "Paciente não encontrado." }, 404);
   const doPaciente = "SELECT id FROM atendimentos WHERE tenant_id = ? AND paciente_id = ?";
   const fatDoPaciente = "SELECT id FROM faturamentos WHERE tenant_id = ? AND paciente_id = ?";
-  // Leito ocupado por ele volta a ficar livre.
-  await run(
-    `UPDATE leitos SET status = 'livre' WHERE tenant_id = ? AND id IN (
-       SELECT leito_id FROM internacoes WHERE tenant_id = ? AND paciente_id = ? AND status = 'ativa')`,
-    [tenant, tenant, id],
-  );
-  await run("DELETE FROM mensagem_envios WHERE tenant_id = ? AND paciente_id = ?", [tenant, id]);
-  await run(`DELETE FROM lembretes_fila WHERE tenant_id = ? AND atendimento_id IN (${doPaciente})`, [tenant, tenant, id]);
-  await run(`DELETE FROM faturamento_pagamentos WHERE tenant_id = ? AND faturamento_id IN (${fatDoPaciente})`, [tenant, tenant, id]);
-  await run(`DELETE FROM faturamento_itens WHERE tenant_id = ? AND faturamento_id IN (${fatDoPaciente})`, [tenant, tenant, id]);
-  await run("DELETE FROM faturamentos WHERE tenant_id = ? AND paciente_id = ?", [tenant, id]);
-  await run("DELETE FROM internacoes WHERE tenant_id = ? AND paciente_id = ?", [tenant, id]);
-  await run("DELETE FROM visitas WHERE tenant_id = ? AND paciente_id = ?", [tenant, id]);
-  await run("DELETE FROM atendimentos WHERE tenant_id = ? AND paciente_id = ?", [tenant, id]);
-  await run("DELETE FROM pacientes WHERE tenant_id = ? AND id = ?", [tenant, id]);
+  // Tudo numa transação: ou some o paciente com todos os registros, ou nada.
+  await batch([
+    // Leito ocupado por ele volta a ficar livre.
+    {
+      sql: `UPDATE leitos SET status = 'livre' WHERE tenant_id = ? AND id IN (
+         SELECT leito_id FROM internacoes WHERE tenant_id = ? AND paciente_id = ? AND status = 'ativa')`,
+      params: [tenant, tenant, id],
+    },
+    { sql: "DELETE FROM mensagem_envios WHERE tenant_id = ? AND paciente_id = ?", params: [tenant, id] },
+    { sql: `DELETE FROM lembretes_fila WHERE tenant_id = ? AND atendimento_id IN (${doPaciente})`, params: [tenant, tenant, id] },
+    { sql: `DELETE FROM faturamento_pagamentos WHERE tenant_id = ? AND faturamento_id IN (${fatDoPaciente})`, params: [tenant, tenant, id] },
+    { sql: `DELETE FROM faturamento_itens WHERE tenant_id = ? AND faturamento_id IN (${fatDoPaciente})`, params: [tenant, tenant, id] },
+    { sql: "DELETE FROM faturamentos WHERE tenant_id = ? AND paciente_id = ?", params: [tenant, id] },
+    { sql: "DELETE FROM internacoes WHERE tenant_id = ? AND paciente_id = ?", params: [tenant, id] },
+    { sql: "DELETE FROM visitas WHERE tenant_id = ? AND paciente_id = ?", params: [tenant, id] },
+    { sql: "DELETE FROM atendimentos WHERE tenant_id = ? AND paciente_id = ?", params: [tenant, id] },
+    { sql: "DELETE FROM pacientes WHERE tenant_id = ? AND id = ?", params: [tenant, id] },
+  ]);
   return c.json({ ok: true });
 });
 

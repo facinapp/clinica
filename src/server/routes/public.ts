@@ -9,20 +9,43 @@
  * art. 11): uma rota aberta mostra só data, hora, tipo, profissional,
  * status e o código (`atendimentoPublico`). Consultar, cancelar ou remarcar
  * exige o código do atendimento E o telefone, com limite de tentativas por IP.
+ *
+ * Limites (core/limite.ts, `tentar`, contado antes e à prova de rajada):
+ * agendar, 10 por hora por IP em cada clínica (`pub:<tenant>:<ip>`; sem
+ * teto por clínica, que deixaria um estranho travar a agenda dela);
+ * consultar/cancelar/remarcar, 10 em 15 min por IP (`consulta:<ip>`).
+ * Clínica que não existe (sem linha em `tenants`, fora o piloto) -> 404,
+ * antes de ler plano, uso ou criar qualquer linha.
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
-import { tenantId } from "../lib/tenancy.ts";
+import { tenantId, DEFAULT_TENANT } from "../lib/tenancy.ts";
 import { getSettings, horarioDoDia, isFolga, nomeDaLoja, pixDaLoja } from "../lib/settings.ts";
-import { createAtendimento, cancelAtendimento } from "../lib/create-atendimento.ts";
+import { createAtendimento, cancelAtendimento, isPastDateTime } from "../lib/create-atendimento.ts";
 import { getAtendimentoByIdentifier, findConflict, type AtendimentoRow } from "../lib/atendimentos.ts";
 import { carregarAtendimentoFila, gerarFilaParaAtendimento, limparFilaPendente } from "../lib/lembretes.ts";
 import { digitsOnly, isValidPhoneBR, isValidDateBR, isValidTimeBR, minutesToTime } from "../../shared/format.ts";
-import { LIMITE_IP, ipDoPedido, segundosBloqueado, registrarTentativa, mensagemBloqueio } from "../core/limite.ts";
+import { LIMITE_CONSULTA, LIMITE_PUBLICO, ipDoPedido, tentar, mensagemBloqueio } from "../core/limite.ts";
 import { ensureSeeded } from "../seed.ts";
 import { lerPlano } from "../lib/plg.ts";
 
 export const publicRoutes = new Hono();
+
+/** Rotas abertas que só leem `tenants`/nome e servem à tela de entrada. */
+const SEM_CLINICA_OK = ["/api/public/auth-config", "/api/public/tenant"];
+
+/** A clínica existe? O piloto `default` sempre; as outras, com linha em `tenants`. */
+async function clinicaExiste(tenant: string): Promise<boolean> {
+  if (tenant === DEFAULT_TENANT) return true;
+  const row = await get("SELECT 1 FROM tenants WHERE tenant_id = ?", [tenant]).catch(() => null);
+  return row !== null;
+}
+
+publicRoutes.use("/api/public/*", async (c, next) => {
+  if (SEM_CLINICA_OK.includes(c.req.path)) return next();
+  if (!(await clinicaExiste(tenantId(c)))) return c.json({ error: "Clínica não encontrada." }, 404);
+  return next();
+});
 
 /** O que uma rota aberta pode mostrar de um atendimento: data, hora, tipo,
  * profissional, status e o código. Nada de prontuário, alergias,
@@ -41,20 +64,17 @@ export function atendimentoPublico(a: AtendimentoRow | null) {
 }
 
 /**
- * Acha o atendimento pelo código E pelo telefone do paciente. Erro conta
- * tentativa no IP (o código é sequencial): depois de 20 erros em 15 min, 429.
+ * Acha o atendimento pelo código E pelo telefone do paciente. Toda consulta
+ * conta no IP antes de procurar (o código é sequencial): passou de 10 em
+ * 15 min, 429, e o bloqueio dobra a cada vez.
  */
 async function atendimentoDoPaciente(
   c: Parameters<typeof ipDoPedido>[0], tenant: string, identifier: string, telefone: string,
 ): Promise<{ atendimento?: AtendimentoRow; espera?: number }> {
-  const chave = `agenda:${ipDoPedido(c)}`;
-  const espera = await segundosBloqueado([chave]);
+  const espera = await tentar([[`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
   if (espera > 0) return { espera };
   const atd = identifier ? await getAtendimentoByIdentifier(tenant, identifier) : null;
-  if (!atd || atd.paciente_phone !== telefone) {
-    await registrarTentativa(chave, LIMITE_IP);
-    return {};
-  }
+  if (!atd || atd.paciente_phone !== telefone) return {};
   return { atendimento: atd };
 }
 
@@ -158,6 +178,8 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
     termo_aceito?: boolean;
   } | null;
   if (!body) return c.json({ error: "Dados inválidos." }, 400);
+  const espera = await tentar([[`pub:${tenant}:${ipDoPedido(c)}`, LIMITE_PUBLICO]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   let profissionalId = Number(body.profissional_id ?? 0);
   if (profissionalId === 0) {
     const tipo = await get<{ duration: number }>(
@@ -291,6 +313,14 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   if (fimHora > dia.fim) return c.json({ error: "O atendimento termina depois do fechamento." }, 400);
   if (await isFolga(tenant, profissionalId, String(body!.data))) {
     return c.json({ error: "O profissional não atende neste dia." }, 400);
+  }
+  // Mesmas regras de quem agenda: nada no passado nem em cima da hora.
+  const agora = new Date();
+  if (isPastDateTime(String(body!.data), hora, agora)) return c.json({ error: "Escolha um horário no futuro." }, 400);
+  const [y, m, d] = String(body!.data).split("-").map(Number);
+  const slot = new Date(y, m - 1, d, Number(hora.slice(0, 2)), Number(hora.slice(3, 5)), 0, 0);
+  if (slot.getTime() - agora.getTime() < settings.antecedencia_minima_min * 60 * 1000) {
+    return c.json({ error: `Remarque com pelo menos ${settings.antecedencia_minima_min} min de antecedência.` }, 400);
   }
   const conflict = await findConflict({
     tenant, profissionalId, dateISO: String(body!.data), startTime: hora, endTime: fimHora,
