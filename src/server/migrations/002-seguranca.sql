@@ -14,7 +14,14 @@
 --  - Consentimento do paciente (LGPD art. 11) com data e hora, no
 --    paciente e no atendimento. Linhas antigas ficam vazias (não
 --    registrado): o painel antigo marcava o termo sozinho.
---  - Tabela de tentativas para o limite de login e de cadastro.
+--  - Tabela de tentativas para o limite de login, de cadastro e das
+--    rotas públicas.
+--  - Conta no thelinkpays por clínica (`tenants.conta_id`): as clínicas
+--    que já existem ficam com o próprio tenant_id (é a conta que já está
+--    lá); as novas nascem com um id aleatório.
+--  - Toda clínica antiga que só tinha o acesso (owner_auth, criada pelo
+--    PIN antes do cadastro) ganha a linha em `tenants`. Sem ela, o
+--    endereço parecia livre para a troca de endereço e para o cadastro.
 ALTER TABLE configuracoes ADD COLUMN pix_chave TEXT NOT NULL DEFAULT '';
 ALTER TABLE configuracoes ADD COLUMN pix_nome TEXT NOT NULL DEFAULT '';
 ALTER TABLE configuracoes ADD COLUMN pix_cidade TEXT NOT NULL DEFAULT '';
@@ -23,3 +30,12 @@ ALTER TABLE pacientes ADD COLUMN consentimento_em TEXT NOT NULL DEFAULT '';
 ALTER TABLE pacientes ADD COLUMN consentimento_origem TEXT NOT NULL DEFAULT '';
 ALTER TABLE atendimentos ADD COLUMN termo_aceito_em TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS tentativas_login (chave TEXT PRIMARY KEY, tentativas INTEGER NOT NULL DEFAULT 0, janela_inicio INTEGER NOT NULL DEFAULT 0, bloqueado_ate INTEGER NOT NULL DEFAULT 0);
+ALTER TABLE tenants ADD COLUMN conta_id TEXT NOT NULL DEFAULT '';
+INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp, conta_id)
+  SELECT o.tenant_id, COALESCE(cfg.nome, ''), COALESCE(cfg.whatsapp, ''), o.tenant_id
+  FROM owner_auth o LEFT JOIN configuracoes cfg ON cfg.tenant_id = o.tenant_id
+  WHERE o.tenant_id NOT IN (SELECT tenant_id FROM tenants);
+INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp, conta_id)
+  SELECT DISTINCT tenant_id, '', '', tenant_id FROM pacientes
+  WHERE tenant_id NOT IN (SELECT tenant_id FROM tenants);
+UPDATE tenants SET conta_id = tenant_id WHERE conta_id = '';

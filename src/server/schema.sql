@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS tenants (
   whatsapp TEXT NOT NULL DEFAULT '',
   -- Troca de endereço: uma vez só, antes do plano pago.
   slug_trocado_em TEXT NOT NULL DEFAULT '',
+  -- Conta no thelinkpays: aleatória no cadastro (clínicas antigas: o
+  -- tenant_id). Vai junto na troca de endereço, então o plano pago não
+  -- fica preso ao endereço antigo nem passa a quem cadastrar aquele nome.
+  conta_id TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
 

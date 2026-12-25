@@ -19,6 +19,13 @@ export interface Database {
   get<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T | null>;
   run(sql: string, params?: unknown[]): Promise<DbRunResult>;
   exec(sql: string): Promise<void>;
+  /** Vários comandos numa transação só: ou entram todos, ou nenhum. */
+  batch?(comandos: Comando[]): Promise<void>;
+}
+
+export interface Comando {
+  sql: string;
+  params?: unknown[];
 }
 
 let current: Database | null = null;
@@ -44,6 +51,16 @@ export async function run(sql: string, params: unknown[] = []): Promise<DbRunRes
   return db().run(sql, params);
 }
 
+/**
+ * Roda os comandos numa transação (D1 `batch`). Sem suporte no adaptador,
+ * roda em sequência (só em testes antigos).
+ */
+export async function batch(comandos: Comando[]): Promise<void> {
+  const d = db();
+  if (d.batch) return d.batch(comandos);
+  for (const cmd of comandos) await d.run(cmd.sql, cmd.params ?? []);
+}
+
 /** Adaptador D1 (Cloudflare Workers). */
 export function d1Database(d1: D1Database): Database {
   return {
@@ -61,6 +78,10 @@ export function d1Database(d1: D1Database): Database {
     },
     async exec(sql: string): Promise<void> {
       await d1.exec(sql);
+    },
+    async batch(comandos: Comando[]): Promise<void> {
+      if (comandos.length === 0) return;
+      await d1.batch(comandos.map((cmd) => d1.prepare(cmd.sql).bind(...(cmd.params ?? []))));
     },
   };
 }

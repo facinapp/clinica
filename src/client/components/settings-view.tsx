@@ -57,7 +57,9 @@ export function SettingsView() {
     setErro("");
     setOk("");
     try {
-      await api("PUT", "/api/auth/senha", { senha });
+      const d = await api<{ token?: string; tenant?: string }>("PUT", "/api/auth/senha", { senha });
+      // Senha nova derruba os tokens antigos: guarda o novo para seguir logado.
+      if (d.token) setToken(d.token, d.tenant);
       setSenha("");
       setOk("Senha da conta atualizada.");
     } catch (e) {
