@@ -1095,6 +1095,10 @@ test("R3 migração: clínica antiga só com configurações ou profissionais ta
   const { sqlite } = setup();
   sqlite.prepare("INSERT INTO configuracoes (tenant_id, nome, whatsapp) VALUES ('so-config', 'Só Config', '81999990000')").run();
   sqlite.prepare("INSERT INTO profissionais (tenant_id, name) VALUES ('so-prof', 'Dr. Só')").run();
+  // Atendimento do painel antigo: termo_aceito = 1 fixo, sem data do aceite.
+  sqlite.prepare("INSERT INTO pacientes (id, tenant_id, mrn, name, phone) VALUES (900, 'so-prof', 'P-0900', 'Antigo', '81900000900')").run();
+  sqlite.prepare(`INSERT INTO atendimentos (tenant_id, identifier, paciente_id, tipo_id, profissional_id, scheduled_date, start_time, end_time, status, termo_aceito)
+    VALUES ('so-prof', 'ATD-900', 900, 1, 1, '2026-01-05', '08:00', '08:30', 'concluido', 1)`).run();
   const migracao = readFileSync(new URL("./migrations/002-seguranca.sql", import.meta.url), "utf-8");
   const instrucoes = migracao.split("\n").filter((l) => !l.startsWith("--")).join("\n")
     .split(";").map((x) => x.trim()).filter(Boolean);
@@ -1106,6 +1110,7 @@ test("R3 migração: clínica antiga só com configurações ou profissionais ta
   const cfg = sqlite.prepare("SELECT nome, whatsapp, conta_id FROM tenants WHERE tenant_id = 'so-config'").get() as Record<string, string>;
   assert.deepEqual({ ...cfg }, { nome: "Só Config", whatsapp: "81999990000", conta_id: "so-config" });
   assert.ok(sqlite.prepare("SELECT 1 FROM tenants WHERE tenant_id = 'so-prof'").get());
+  assert.equal((sqlite.prepare("SELECT termo_aceito FROM atendimentos WHERE identifier = 'ATD-900'").get() as { termo_aceito: number }).termo_aceito, 0);
   // A última instrução do arquivo roda (o roteiro manda conferir ela).
   assert.match(instrucoes[instrucoes.length - 1], /^UPDATE tenants SET conta_id = tenant_id/);
 });

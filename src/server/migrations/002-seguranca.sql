@@ -27,6 +27,8 @@
 --    migração oficializa também nomes que um invasor tenha criado.
 --  - Endereços antigos reservados (`slugs_antigos`) depois da troca.
 --  - Exclusão de paciente guarda o prontuário (`pacientes.excluido_em`).
+--  - `atendimentos.termo_aceito` volta a 0 onde não há data do aceite: o
+--    painel antigo gravava 1 fixo, sem perguntar (repetir depois do deploy).
 --  - Não limpa `tenant_contas.google_sub` aqui: o código antigo, ainda no
 --    ar, regravaria. O código novo só aceita o Google cujo e-mail confere
 --    com a conta; a limpeza é feita logo depois do deploy (roteiro, passo 7).
@@ -55,4 +57,5 @@ INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp, conta_id)
 CREATE TABLE IF NOT EXISTS slugs_antigos (slug TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')));
 CREATE INDEX IF NOT EXISTS idx_slugs_antigos_tenant ON slugs_antigos(tenant_id);
 ALTER TABLE pacientes ADD COLUMN excluido_em TEXT NOT NULL DEFAULT '';
+UPDATE atendimentos SET termo_aceito = 0 WHERE termo_aceito_em = '';
 UPDATE tenants SET conta_id = tenant_id WHERE conta_id = '';
