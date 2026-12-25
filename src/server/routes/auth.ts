@@ -15,9 +15,10 @@
  *
  * Limites (core/limite.ts, `tentar`: conta antes de conferir, à prova de
  * pedidos em paralelo, bloqueio dobra a cada vez): login com 5 tentativas
- * por e-mail ou 20 por IP em 15 min bloqueia; cadastro (e-mail ou Google)
- * no máximo 5 por IP por hora. Trocar a senha troca o segredo do tenant:
- * tokens antigos param de valer.
+ * por e-mail ou 20 por IP em 15 min bloqueia (e 20 por e-mail ou 100 por IP
+ * no dia); cadastro (e-mail ou Google) no máximo 5 por IP por hora. Trocar a
+ * senha pede a senha atual e troca o segredo do tenant: tokens antigos param
+ * de valer.
  *
  * O token é um JWT HMAC com o segredo do tenant (`owner_auth.jwt_secret`),
  * criado junto com a conta. O login por conta nunca depende do PIN. Não há
@@ -54,6 +55,7 @@ export const TABELAS_DO_TENANT = [
   "tipos_atendimento", "pacientes", "atendimentos", "visitas", "leitos", "internacoes",
   "faturamentos", "faturamento_itens", "faturamento_pagamentos", "lembretes_fila",
   "mensagens_agendadas", "mensagem_envios", "tenant_plano", "uso_mensal", "uso_conclusoes",
+  "slugs_antigos",
 ];
 
 /**
@@ -77,6 +79,9 @@ const TABELAS_SOLTAS = ["tenant_plano", "uso_mensal", "uso_conclusoes"];
 export async function enderecoEmUso(slug: string): Promise<{ emUso: boolean; soltas: string[] }> {
   const tem = async (sql: string, params: unknown[]) => (await get(sql, params)) !== null;
   if (await tem("SELECT 1 FROM tenants WHERE tenant_id = ?", [slug])) return { emUso: true, soltas: [] };
+  // Endereço antigo de uma clínica que trocou: fica reservado para sempre
+  // (links, QR e lembretes já enviados a pacientes apontam para ele).
+  if (await tem("SELECT 1 FROM slugs_antigos WHERE slug = ?", [slug])) return { emUso: true, soltas: [] };
   for (const tabela of TABELAS_DO_TENANT) {
     if (TABELAS_SOLTAS.includes(tabela)) continue;
     if (await tem(`SELECT 1 FROM ${tabela} WHERE tenant_id = ? LIMIT 1`, [slug])) return { emUso: true, soltas: [] };
@@ -246,13 +251,26 @@ authRoutes.post("/api/auth/google", async (c) => {
   const body = await c.req.json().catch(() => null) as {
     id_token?: string; nome_clinica?: string; nome_estudio?: string;
   } | null;
+  // Conta no IP antes de chamar o Google: token inválido em rajada não vira
+  // uma chamada externa por pedido.
+  const esperaIp = await tentar([[`google:${ipDoPedido(c)}`, LIMITE_IP]]);
+  if (esperaIp > 0) return c.json({ error: mensagemBloqueio(esperaIp) }, 429);
   const claims = await verificarIdTokenGoogle(clientId, String(body?.id_token ?? ""));
   if (!claims) return c.json({ error: "Não consegui confirmar sua conta Google — tente de novo." }, 401);
-  // 1) A conta já ligada a este Google entra.
-  const porSub = await get<{ tenant_id: string }>(
-    "SELECT tenant_id FROM tenant_contas WHERE google_sub = ?", [claims.sub],
+  const email = claims.email.trim().toLowerCase();
+  // 1) A conta já ligada a este Google entra, mas só se o e-mail que o
+  // Google confirmou é o da conta. O código antigo gravava o `google_sub`
+  // de um token sem assinatura em qualquer conta: quem plantou o próprio id
+  // na conta de outra clínica entraria nela com o Google verdadeiro dele.
+  const porSub = await get<{ tenant_id: string; email: string }>(
+    "SELECT tenant_id, email FROM tenant_contas WHERE google_sub = ?", [claims.sub],
   ).catch(() => null);
   if (porSub) {
+    if (String(porSub.email ?? "").trim().toLowerCase() !== email) {
+      return c.json({
+        error: "Esta conta Google não confere com o e-mail da conta da clínica. Entre com e-mail e senha.",
+      }, 409);
+    }
     const token = await issueToken(porSub.tenant_id);
     return c.json({ ok: true, token, tenant: porSub.tenant_id });
   }
@@ -260,7 +278,6 @@ authRoutes.post("/api/auth/google", async (c) => {
   // e-mail: quem cadastrou o e-mail de outra pessoa ficaria com a senha e
   // veria os prontuários que ela lançasse. Com senha (ou outro Google), não
   // entra nem liga: pede para entrar com a senha.
-  const email = claims.email.trim().toLowerCase();
   const porEmail = await get<{ tenant_id: string; senha_hash: string; google_sub: string }>(
     "SELECT tenant_id, senha_hash, COALESCE(google_sub, '') as google_sub FROM tenant_contas WHERE email = ?", [email],
   ).catch(() => null);
@@ -327,7 +344,17 @@ authRoutes.post("/api/auth/slug", async (c) => {
   if (destino.emUso) return c.json({ error: "Este endereço já está em uso." }, 409);
   const cmds: Comando[] = [
     ...limparSoltas(slug, destino.soltas),
-    { sql: "UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ?", params: [slug, tenant] },
+    // Clínica antiga com `conta_id` vazio usava o slug como conta no
+    // thelinkpays: grava o slug antigo para a conta seguir com ela (e não
+    // com quem um dia ocupasse aquele endereço).
+    {
+      sql: "UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now'), conta_id = CASE WHEN conta_id = '' THEN tenant_id ELSE conta_id END WHERE tenant_id = ?",
+      params: [slug, tenant],
+    },
+    // O endereço antigo fica reservado para sempre: ninguém recebe os links
+    // já enviados aos pacientes. A linha nasce no tenant antigo e o laço
+    // abaixo leva para o novo, como as outras tabelas.
+    { sql: "INSERT INTO slugs_antigos (slug, tenant_id) VALUES (?, ?)", params: [tenant, tenant] },
   ];
   for (const table of TABELAS_DO_TENANT) {
     cmds.push({ sql: `UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, params: [slug, tenant] });
@@ -351,16 +378,31 @@ authRoutes.post("/api/auth/slug", async (c) => {
 authRoutes.put("/api/auth/senha", async (c) => {
   const owner = await requireOwner(c as never);
   if (!owner) return c.json({ error: "Login necessário." }, 401);
-  const body = await c.req.json().catch(() => null) as { senha?: string } | null;
+  const body = await c.req.json().catch(() => null) as { senha?: string; senha_atual?: string } | null;
   const senha = String(body?.senha ?? "");
+  const senhaAtual = String(body?.senha_atual ?? "");
   if (senha.length < 6) return c.json({ error: "A senha precisa de pelo menos 6 caracteres." }, 400);
-  const contas = await query<{ email: string }>(
-    "SELECT email FROM tenant_contas WHERE tenant_id = ?",
+  const contas = await query<{ email: string; senha_hash: string }>(
+    "SELECT email, senha_hash FROM tenant_contas WHERE tenant_id = ?",
     [owner.tenant],
   );
   if (contas.length === 0) {
     return c.json({ error: "Esta clínica ainda não tem conta com e-mail. Crie a conta na entrada do painel." }, 400);
   }
+  // Trocar a senha pede a senha atual: o token (inclusive o que sai do PIN)
+  // não basta para tomar a conta. Conta só do Google não ganha senha por
+  // aqui (quem tem só o PIN criaria uma); fica com o suporte.
+  const comSenha = contas.find((x) => x.senha_hash);
+  if (!comSenha) {
+    return c.json({ error: "Esta conta entra pelo Google. Para criar uma senha, fale com o suporte." }, 403);
+  }
+  const chaveConta = `senha:${comSenha.email}`;
+  const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
+  if (!senhaAtual || !(await verifyPin(senhaAtual, comSenha.senha_hash))) {
+    return c.json({ error: "Senha atual incorreta." }, 401);
+  }
+  await limparTentativas(chaveConta);
   const hash = await hashPin(senha);
   await run("UPDATE tenant_contas SET senha_hash = ? WHERE tenant_id = ?", [hash, owner.tenant]);
   // Senha nova derruba todos os tokens antigos (um aparelho perdido ou um

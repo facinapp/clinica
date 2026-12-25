@@ -11,9 +11,11 @@
  * exige o código do atendimento E o telefone, com limite de tentativas por IP.
  *
  * Limites (core/limite.ts, `tentar`, contado antes e à prova de rajada):
- * agendar, 10 por hora por IP em cada clínica (`pub:<tenant>:<ip>`; sem
- * teto por clínica, que deixaria um estranho travar a agenda dela);
- * consultar/cancelar/remarcar, 10 em 15 min por IP (`consulta:<ip>`).
+ * agendar, 30 por hora por IP em cada clínica (`pub:<tenant>:<ip>`, contado
+ * só depois de o formulário passar; sem teto por clínica, que deixaria um
+ * estranho travar a agenda dela); consultar/cancelar/remarcar, 20 em 15 min
+ * por IP em cada clínica (`consulta:<tenant>:<ip>`), só com o código novo
+ * (final aleatório). Nenhum dos dois dobra o bloqueio.
  * Clínica que não existe (sem linha em `tenants`, fora o piloto) -> 404,
  * antes de ler plano, uso ou criar qualquer linha.
  */
@@ -22,11 +24,14 @@ import { get, query, run } from "../db.ts";
 import { tenantId, DEFAULT_TENANT } from "../lib/tenancy.ts";
 import { getSettings, horarioDoDia, isFolga, nomeDaLoja, pixDaLoja } from "../lib/settings.ts";
 import { createAtendimento, cancelAtendimento, isPastDateTime } from "../lib/create-atendimento.ts";
-import { getAtendimentoByIdentifier, findConflict, type AtendimentoRow } from "../lib/atendimentos.ts";
+import {
+  getAtendimentoByIdentifier, findConflict, SEM_CONFLITO_SQL, semConflitoParams, type AtendimentoRow,
+} from "../lib/atendimentos.ts";
 import { carregarAtendimentoFila, gerarFilaParaAtendimento, limparFilaPendente } from "../lib/lembretes.ts";
 import { digitsOnly, isValidPhoneBR, isValidDateBR, isValidTimeBR, minutesToTime } from "../../shared/format.ts";
 import { LIMITE_CONSULTA, LIMITE_PUBLICO, ipDoPedido, tentar, mensagemBloqueio } from "../core/limite.ts";
 import { ensureSeeded } from "../seed.ts";
+import { codigoPublicoValido } from "../lib/identifiers.ts";
 import { lerPlano } from "../lib/plg.ts";
 
 export const publicRoutes = new Hono();
@@ -63,17 +68,25 @@ export function atendimentoPublico(a: AtendimentoRow | null) {
   };
 }
 
+/** Código no formato antigo (só o número): a rota pública não aceita mais. */
+const MSG_CODIGO_ANTIGO =
+  "Este código é do formato antigo e não é aceito pela internet. Fale com a clínica pelo WhatsApp para consultar, cancelar ou remarcar.";
+
 /**
  * Acha o atendimento pelo código E pelo telefone do paciente. Toda consulta
- * conta no IP antes de procurar (o código é sequencial): passou de 10 em
- * 15 min, 429, e o bloqueio dobra a cada vez.
+ * conta no IP desta clínica antes de procurar (`consulta:<tenant>:<ip>`, 20
+ * em 15 min). Só o código novo (`ATD-123-K7Q2MX`, final aleatório) vale:
+ * o antigo (`ATD-123`) é sequencial e global, e com o telefone de alguém
+ * bastava trocar o número para achar a consulta dele.
  */
 async function atendimentoDoPaciente(
   c: Parameters<typeof ipDoPedido>[0], tenant: string, identifier: string, telefone: string,
-): Promise<{ atendimento?: AtendimentoRow; espera?: number }> {
-  const espera = await tentar([[`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
+): Promise<{ atendimento?: AtendimentoRow; espera?: number; antigo?: boolean }> {
+  const espera = await tentar([[`consulta:${tenant}:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
   if (espera > 0) return { espera };
-  const atd = identifier ? await getAtendimentoByIdentifier(tenant, identifier) : null;
+  const codigo = String(identifier ?? "").trim().toUpperCase();
+  if (!codigoPublicoValido(codigo)) return { antigo: /^[A-Z]{2,8}-\d+$/.test(codigo) };
+  const atd = await getAtendimentoByIdentifier(tenant, codigo);
   if (!atd || atd.paciente_phone !== telefone) return {};
   return { atendimento: atd };
 }
@@ -169,6 +182,20 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
   return c.json({ tipo, data, horarios });
 });
 
+/** Erros de formato do agendamento público (antes de contar no limite). */
+function validarPedidoPublico(body: {
+  nome?: string; telefone?: string; tipo_id?: number; data?: string; hora?: string; termo_aceito?: boolean;
+}): string {
+  if (String(body.nome ?? "").trim().length < 2) return "Informe o nome completo.";
+  if (!isValidPhoneBR(digitsOnly(String(body.telefone ?? "")))) return "Informe o telefone com DDD.";
+  if (body.termo_aceito !== true) return "É preciso marcar o aceite do termo e do uso dos dados de saúde pela clínica.";
+  const tipo = Number(body.tipo_id ?? 0);
+  if (!Number.isInteger(tipo) || tipo <= 0) return "Escolha o tipo de atendimento.";
+  if (!isValidDateBR(String(body.data ?? ""))) return "Data inválida.";
+  if (!isValidTimeBR(String(body.hora ?? ""))) return "Hora inválida.";
+  return "";
+}
+
 publicRoutes.post("/api/public/agendamentos", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
@@ -178,6 +205,10 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
     termo_aceito?: boolean;
   } | null;
   if (!body) return c.json({ error: "Dados inválidos." }, 400);
+  // Confere o formato antes de contar no limite: erro de formulário não
+  // pesa (muita gente divide o IP da clínica ou da operadora).
+  const formato = validarPedidoPublico(body);
+  if (formato) return c.json({ error: formato }, 400);
   const espera = await tentar([[`pub:${tenant}:${ipDoPedido(c)}`, LIMITE_PUBLICO]]);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   let profissionalId = Number(body.profissional_id ?? 0);
@@ -254,6 +285,7 @@ publicRoutes.get("/api/public/meus-agendamentos", async (c) => {
   if (!codigo) return c.json({ error: "Informe o código do atendimento." }, 400);
   const achado = await atendimentoDoPaciente(c, tenant, codigo, telefone);
   if (achado.espera) return c.json({ error: mensagemBloqueio(achado.espera) }, 429);
+  if (achado.antigo) return c.json({ error: MSG_CODIGO_ANTIGO }, 404);
   if (!achado.atendimento) return c.json({ error: "Não encontrei um atendimento com esse telefone e código." }, 404);
   return c.json({ atendimentos: [atendimentoPublico(achado.atendimento)] });
 });
@@ -267,6 +299,7 @@ publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
   const achado = await atendimentoDoPaciente(c, tenant, identifier, telefone);
   if (achado.espera) return c.json({ error: mensagemBloqueio(achado.espera) }, 429);
+  if (achado.antigo) return c.json({ error: MSG_CODIGO_ANTIGO }, 404);
   const booking = achado.atendimento;
   if (!booking) return c.json({ error: "Atendimento não encontrado." }, 404);
   if (["concluido", "cancelado", "faltou"].includes(booking.status)) {
@@ -288,6 +321,7 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   if (!isValidDateBR(String(body?.data ?? ""))) return c.json({ error: "Data inválida." }, 400);
   const achado = await atendimentoDoPaciente(c, tenant, identifier, telefone);
   if (achado.espera) return c.json({ error: mensagemBloqueio(achado.espera) }, 429);
+  if (achado.antigo) return c.json({ error: MSG_CODIGO_ANTIGO }, 404);
   const booking = achado.atendimento;
   if (!booking) return c.json({ error: "Atendimento não encontrado." }, 404);
   if (["concluido", "cancelado", "faltou"].includes(booking.status)) {
@@ -327,10 +361,15 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
     excludeId: booking.id,
   });
   if (conflict) return c.json({ error: "Este profissional já tem atendimento neste horário." }, 409);
-  await run(
-    "UPDATE atendimentos SET scheduled_date = ?, start_time = ?, end_time = ?, profissional_id = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
-    [String(body!.data), hora, fimHora, profissionalId, booking.id, tenant],
+  // Numa instrução só: o horário só é ocupado se continua livre (dois
+  // pedidos ao mesmo tempo não ficam os dois com ele).
+  const res = await run(
+    `UPDATE atendimentos SET scheduled_date = ?, start_time = ?, end_time = ?, profissional_id = ?, updated_at = datetime('now')
+     WHERE id = ? AND tenant_id = ? AND status IN ('agendado', 'aguardando') AND ${SEM_CONFLITO_SQL}`,
+    [String(body!.data), hora, fimHora, profissionalId, booking.id, tenant,
+      ...semConflitoParams(tenant, profissionalId, String(body!.data), hora, fimHora, booking.id)],
   );
+  if (!res.changes) return c.json({ error: "Este profissional já tem atendimento neste horário." }, 409);
   await limparFilaPendente(tenant, booking.id);
   const apt = await carregarAtendimentoFila(tenant, booking.id);
   if (apt) {
@@ -341,7 +380,7 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
       settings.lembrete_janelas,
     );
   }
-  const updated = await getAtendimentoByIdentifier(tenant, identifier);
+  const updated = await getAtendimentoByIdentifier(tenant, booking.identifier);
   return c.json({ ok: true, atendimento: atendimentoPublico(updated) });
 });
 

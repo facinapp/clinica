@@ -15,7 +15,9 @@
  * este tenant no claim.
  */
 import { get, run } from "../db.ts";
-import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, generateJwtSecret } from "../core/cripto.ts";
+import {
+  signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, isValidPinNovo, generateJwtSecret,
+} from "../core/cripto.ts";
 import { tenantId, DEFAULT_TENANT } from "./tenancy.ts";
 
 export interface OwnerClaims {
@@ -23,7 +25,7 @@ export interface OwnerClaims {
   iss?: string;
 }
 
-export { isValidPin };
+export { isValidPin, isValidPinNovo };
 
 interface OwnerAuthRow {
   pin_hash: string;
@@ -46,32 +48,52 @@ export async function ownerHasPin(_c: unknown, tenant: string): Promise<boolean>
 }
 
 /**
- * Primeiro PIN do tenant piloto (`default`), só numa instalação nova, quando
- * ainda não existe nenhuma linha em `owner_auth`. Clínicas de verdade nascem no
- * cadastro já com a linha criada, então nunca passam por aqui, e ninguém
- * "reserva" ou toma uma clínica criando um PIN para ele.
+ * O pedido traz o segredo do suporte? Header `x-facin-suporte` igual ao
+ * `FACIN_SUPORTE_TOKEN` do Worker (24+ caracteres), comparado em tempo
+ * constante. Sem o segredo configurado, ninguém é suporte.
  */
-export async function podeCriarPrimeiroPin(tenant: string): Promise<boolean> {
-  if (tenant !== DEFAULT_TENANT) return false;
-  const any = await get<{ count: number }>("SELECT COUNT(*) as count FROM owner_auth").catch(() => null);
-  return (any?.count ?? 0) === 0;
+export function ehSuporte(
+  c: { env?: Record<string, unknown>; req?: { header?: (name: string) => string | undefined } },
+): boolean {
+  const segredo = String(c.env?.FACIN_SUPORTE_TOKEN ?? "");
+  if (segredo.length < 24) return false;
+  const enviado = String(c.req?.header?.("x-facin-suporte") ?? "");
+  const a = new TextEncoder().encode(enviado);
+  const b = new TextEncoder().encode(segredo);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  return diff === 0;
 }
 
 /**
- * Cria o PIN do dono do piloto. `status` 404 quando o tenant não pode criar
- * PIN por aqui, 409 quando já existe acesso, 400 quando o PIN é inválido.
- * Nunca sobrescreve uma linha existente de `owner_auth`.
+ * Primeiro PIN do tenant piloto (`default`), sem login: só o suporte, com o
+ * header `x-facin-suporte` (FACIN_SUPORTE_TOKEN). Antes, numa instalação sem
+ * nenhum `owner_auth`, o primeiro visitante anônimo criava o PIN do piloto
+ * e lia os pacientes dele. Clínicas de verdade nascem no cadastro já com a
+ * linha criada, então nunca passam por aqui.
+ */
+export async function podeCriarPrimeiroPin(
+  c: Parameters<typeof ehSuporte>[0], tenant: string,
+): Promise<boolean> {
+  return tenant === DEFAULT_TENANT && ehSuporte(c);
+}
+
+/**
+ * Cria o PIN do dono do piloto (pelo suporte). `status` 404 quando o pedido
+ * não pode criar PIN por aqui (sem o segredo do suporte, ou outra clínica),
+ * 409 quando já existe acesso, 400 quando o PIN é inválido (PIN novo: 6 a 8
+ * dígitos). Nunca sobrescreve uma linha existente de `owner_auth`.
  */
 export async function setupOwnerPin(
-  _c: unknown,
+  c: Parameters<typeof ehSuporte>[0],
   tenant: string,
   pin: string,
 ): Promise<{ ok: boolean; status?: 400 | 404 | 409; error?: string }> {
-  if (await getOwnerAuth(tenant)) return { ok: false, status: 409, error: "O acesso desta clínica já está criado — entre com o PIN ou com a conta." };
-  if (!(await podeCriarPrimeiroPin(tenant))) {
+  if (!(await podeCriarPrimeiroPin(c, tenant))) {
     return { ok: false, status: 404, error: "Clínica não encontrada. Para criar a sua, faça o cadastro com e-mail e senha." };
   }
-  if (!isValidPin(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+  if (await getOwnerAuth(tenant)) return { ok: false, status: 409, error: "O acesso desta clínica já está criado — entre com o PIN ou com a conta." };
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
   const res = await run(
     "INSERT OR IGNORE INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, ?, ?)",
     [tenant, await hashPin(pin), generateJwtSecret()],
@@ -132,20 +154,54 @@ export async function requireOwnerStrict(
 
 /**
  * PIN de uma clínica que entrou pela conta (e-mail/Google): só com o token do
- * dono, e só quando ainda não há PIN. Trocar um PIN existente fica com o
- * suporte.
+ * dono, e só quando ainda não há PIN. Trocar um PIN existente é
+ * `trocarPinDoDono`, que pede o PIN atual ou a senha da conta.
  */
 export async function criarPinDaConta(
   tenant: string,
   pin: string,
 ): Promise<{ ok: boolean; status?: 400 | 409; error?: string }> {
-  if (!isValidPin(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
   const res = await run(
     "UPDATE owner_auth SET pin_hash = ?, updated_at = datetime('now') WHERE tenant_id = ? AND pin_hash = ''",
     [await hashPin(pin), tenant],
   );
-  if (!res.changes) return { ok: false, status: 409, error: "PIN já criado para esta clínica." };
+  if (!res.changes) return { ok: false, status: 409, error: "PIN já criado para esta clínica. Para trocar, informe o PIN atual ou a senha da conta." };
   return { ok: true };
+}
+
+/**
+ * Troca (ou cria) o PIN do dono já logado. Com PIN existente, exige o PIN
+ * atual OU a senha da conta: um token sozinho (aparelho esquecido aberto,
+ * token vazado) não troca o PIN. PIN novo: 6 a 8 dígitos. Troca o segredo
+ * do tenant (todo token antigo cai) e devolve um token novo.
+ */
+export async function trocarPinDoDono(
+  tenant: string,
+  input: { pinNovo: string; pinAtual?: string; senha?: string },
+): Promise<{ ok: boolean; status?: 400 | 401 | 404; error?: string; token?: string }> {
+  if (!isValidPinNovo(input.pinNovo)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
+  const row = await getOwnerAuth(tenant);
+  if (!row) return { ok: false, status: 404, error: "Clínica não encontrada." };
+  if (row.pin_hash) {
+    let confere = false;
+    if (input.pinAtual && isValidPin(input.pinAtual)) confere = await verifyPin(input.pinAtual, row.pin_hash);
+    if (!confere && input.senha) {
+      const contas = await get<{ senha_hash: string }>(
+        "SELECT senha_hash FROM tenant_contas WHERE tenant_id = ? AND senha_hash <> '' LIMIT 1", [tenant],
+      ).catch(() => null);
+      if (contas?.senha_hash) confere = await verifyPin(input.senha, contas.senha_hash);
+    }
+    if (!confere) return { ok: false, status: 401, error: "PIN atual ou senha da conta incorretos." };
+  }
+  const segredo = generateJwtSecret();
+  const res = await run(
+    "UPDATE owner_auth SET pin_hash = ?, jwt_secret = ?, updated_at = datetime('now') WHERE tenant_id = ? AND pin_hash = ?",
+    [await hashPin(input.pinNovo), segredo, tenant, row.pin_hash],
+  );
+  // Outro pedido trocou o PIN no meio: este não vale.
+  if (!res.changes) return { ok: false, status: 401, error: "PIN atual ou senha da conta incorretos." };
+  return { ok: true, token: await signOwnerToken(segredo, tenant, 24 * 60 * 60) };
 }
 
 /** Decodifica o token (sem verificar) só para ler o tenant do claim. O

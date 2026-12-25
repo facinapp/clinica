@@ -87,7 +87,7 @@ export function PacienteDetalhe(props: { id: number; ir: Ir }) {
   async function apagar() {
     setErro("");
     if (!p) return;
-    if (!window.confirm(`Apagar ${p.name} e TODOS os registros (atendimentos, prontuário, internações e faturamento)? Não dá para desfazer.`)) return;
+    if (!window.confirm(`Excluir ${p.name}? O cadastro some da lista e perde telefone e e-mail; os atendimentos em aberto são cancelados. O prontuário fica guardado por lei (20 anos), só para consulta e exportação.`)) return;
     try {
       await api("DELETE", `/api/owner/pacientes/${props.id}`, { confirmar: true });
       props.ir({ nome: "pacientes" });
@@ -145,7 +145,7 @@ export function PacienteDetalhe(props: { id: number; ir: Ir }) {
                 Exportar dados do paciente (JSON)
               </button>
               <button type="button" class="btn-secondary" style={{ color: "#8B1D1D" }} onClick={apagar}>
-                Apagar paciente e todos os registros
+                Excluir paciente (o prontuário fica guardado)
               </button>
             </div>
             <h2 class="section-title">Linha do tempo</h2>

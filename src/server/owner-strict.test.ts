@@ -92,15 +92,16 @@ test("owner-strict: sem token → 401; token de outro tenant → 401", async () 
 });
 
 test("owner-strict: sessão por PIN → 200 (variáveis do Access não mudam nada)", async () => {
-  const { req } = setup(ACCESS_ENV);
+  const segredo = "suporte-segredo-de-teste-com-32-chars";
+  const { req } = setup({ ...ACCESS_ENV, FACIN_SUPORTE_TOKEN: segredo });
   const setupPin = await req("/api/owner/setup", {
     method: "POST",
-    body: JSON.stringify({ pin: "4321" }),
-  });
+    body: JSON.stringify({ pin: "654321" }),
+  }, { "x-facin-suporte": segredo });
   assert.equal(setupPin.res.status, 200, JSON.stringify(setupPin.body));
   const login = await req("/api/owner/login", {
     method: "POST",
-    body: JSON.stringify({ pin: "4321" }),
+    body: JSON.stringify({ pin: "654321" }),
   });
   assert.equal(login.res.status, 200, JSON.stringify(login.body));
   const token = login.body.token as string;

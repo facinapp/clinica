@@ -22,6 +22,14 @@
 --  - Toda clínica antiga que só tinha o acesso (owner_auth, criada pelo
 --    PIN antes do cadastro) ganha a linha em `tenants`. Sem ela, o
 --    endereço parecia livre para a troca de endereço e para o cadastro.
+--    Também quem só tinha pacientes, configurações ou profissionais (modo
+--    aberto antigo). Confira a lista antes (roteiro do PR, passo 2): a
+--    migração oficializa também nomes que um invasor tenha criado.
+--  - Endereços antigos reservados (`slugs_antigos`) depois da troca.
+--  - Exclusão de paciente guarda o prontuário (`pacientes.excluido_em`).
+--  - Não limpa `tenant_contas.google_sub` aqui: o código antigo, ainda no
+--    ar, regravaria. O código novo só aceita o Google cujo e-mail confere
+--    com a conta; a limpeza é feita logo depois do deploy (roteiro, passo 7).
 ALTER TABLE configuracoes ADD COLUMN pix_chave TEXT NOT NULL DEFAULT '';
 ALTER TABLE configuracoes ADD COLUMN pix_nome TEXT NOT NULL DEFAULT '';
 ALTER TABLE configuracoes ADD COLUMN pix_cidade TEXT NOT NULL DEFAULT '';
@@ -38,4 +46,13 @@ INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp, conta_id)
 INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp, conta_id)
   SELECT DISTINCT tenant_id, '', '', tenant_id FROM pacientes
   WHERE tenant_id NOT IN (SELECT tenant_id FROM tenants);
+INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp, conta_id)
+  SELECT tenant_id, COALESCE(nome, ''), COALESCE(whatsapp, ''), tenant_id FROM configuracoes
+  WHERE tenant_id NOT IN (SELECT tenant_id FROM tenants);
+INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp, conta_id)
+  SELECT DISTINCT tenant_id, '', '', tenant_id FROM profissionais
+  WHERE tenant_id NOT IN (SELECT tenant_id FROM tenants);
+CREATE TABLE IF NOT EXISTS slugs_antigos (slug TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS idx_slugs_antigos_tenant ON slugs_antigos(tenant_id);
+ALTER TABLE pacientes ADD COLUMN excluido_em TEXT NOT NULL DEFAULT '';
 UPDATE tenants SET conta_id = tenant_id WHERE conta_id = '';

@@ -63,7 +63,7 @@ export const PRIVACIDADE_HTML = `<!doctype html>
   <p>Não vendemos os seus dados nem os compartilhamos com terceiros. Só o necessário para o sistema funcionar: a hospedagem na Cloudflare e o login via Google do dono da clínica. Nenhuma página pública mostra prontuário, alergias, observações ou o nome de outros pacientes.</p>
 
   <h2>Seus direitos</h2>
-  <p>Você pode pedir à clínica a confirmação de que ela tem dados seus, uma cópia de tudo o que ela guarda, a correção, a exclusão e a revogação do consentimento (LGPD, art. 18). A clínica tem no painel como exportar todos os dados de um paciente e apagar o paciente com todos os registros. O prontuário pode precisar ser guardado pela clínica pelo prazo que as normas de saúde exigem; nesse caso a clínica explica o motivo.</p>
+  <p>Você pode pedir à clínica a confirmação de que ela tem dados seus, uma cópia de tudo o que ela guarda, a correção, a exclusão e a revogação do consentimento (LGPD, art. 18). A clínica tem no painel como exportar todos os dados de um paciente e excluir o cadastro: o contato (telefone e e-mail) é apagado, os agendamentos em aberto são cancelados e os lembretes param. O prontuário é guardado pelo prazo que as normas de saúde exigem (20 anos, Lei 13.787/2018), fora das listas da clínica e sem edição.</p>
 
   <h2>Contato</h2>
   <p>Para exercer os seus direitos, fale primeiro com a clínica onde você foi atendido (contato acima, quando a clínica cadastrou). Se não conseguir falar com a clínica, ou para assuntos do sistema, escreva para o facin: <a href="mailto:usefacin@gmail.com">usefacin@gmail.com</a>. Encaminhamos o pedido para a clínica.</p>

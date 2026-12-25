@@ -79,7 +79,7 @@ test("API: agendamento público cria ATD-N", async () => {
   const { req, db } = setup();
   const { res, body } = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   assert.equal(res.status, 201);
-  assert.equal(body.identifier, "ATD-1");
+  assert.match(String(body.identifier), /^ATD-1-[2-9A-HJ-NP-Z]{6}$/);
   assert.equal(body.atendimento.status, "agendado");
   assert.equal(body.total, 150);
   assert.equal(body.sinal_valor, 0);
@@ -394,15 +394,22 @@ test("API: caixa do dia por forma e profissional", async () => {
   assert.ok(caixa.body.por_profissional.length >= 1);
 });
 
-test("API: PIN setup, login e bloqueio na segunda criação", async () => {
-  const { req, db } = setup();
-  const setup1 = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "1234" }) });
+test("API: PIN setup (só pelo suporte), login e bloqueio na segunda criação", async () => {
+  const segredo = "suporte-segredo-de-teste-com-32-chars";
+  const { req } = setup({ FACIN_SUPORTE_TOKEN: segredo });
+  const suporte = { "x-facin-suporte": segredo };
+  // Sem o segredo do suporte, o setup anônimo do piloto não existe.
+  const anonimo = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "123456" }) });
+  assert.equal(anonimo.res.status, 404);
+  const curto = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "1234" }) }, suporte);
+  assert.equal(curto.res.status, 400);
+  const setup1 = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "123456" }) }, suporte);
   assert.equal(setup1.res.status, 200);
-  const setup2 = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "5678" }) });
+  const setup2 = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "567890" }) }, suporte);
   assert.equal(setup2.res.status, 409);
-  const bad = await req("/api/owner/login", { method: "POST", body: JSON.stringify({ pin: "0000" }) });
+  const bad = await req("/api/owner/login", { method: "POST", body: JSON.stringify({ pin: "000000" }) });
   assert.equal(bad.res.status, 401);
-  const ok = await req("/api/owner/login", { method: "POST", body: JSON.stringify({ pin: "1234" }) });
+  const ok = await req("/api/owner/login", { method: "POST", body: JSON.stringify({ pin: "123456" }) });
   assert.equal(ok.res.status, 200);
   assert.ok(ok.body.token);
   const status = await req("/api/owner/status");

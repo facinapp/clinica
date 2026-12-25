@@ -32,6 +32,16 @@ CREATE TABLE IF NOT EXISTS tenants (
   created_at TEXT DEFAULT (datetime('now'))
 );
 
+-- Endereços antigos (depois da troca): reservados para sempre, contam como
+-- "em uso" no cadastro e na troca. Links já enviados a pacientes não abrem
+-- outra clínica; as rotas públicas no endereço antigo respondem 404.
+CREATE TABLE IF NOT EXISTS slugs_antigos (
+  slug TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_slugs_antigos_tenant ON slugs_antigos(tenant_id);
+
 CREATE TABLE IF NOT EXISTS tenant_contas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL,
@@ -126,6 +136,10 @@ CREATE TABLE IF NOT EXISTS pacientes (
   -- Vazio = não registrado. Nunca é preenchido sem o aceite marcado.
   consentimento_em TEXT NOT NULL DEFAULT '',
   consentimento_origem TEXT NOT NULL DEFAULT '',
+  -- Exclusão a pedido do titular: o cadastro some do painel e perde o
+  -- contato, mas o prontuário fica guardado (20 anos, Lei 13.787/2018 e
+  -- CFM 1.821/2007), escondido e só para leitura/exportação.
+  excluido_em TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );

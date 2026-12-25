@@ -159,6 +159,24 @@ export async function filaDoDia(tenant: string, dateISO: string): Promise<{
  * Há conflito de horário para o profissional? Encaixes podem sobrepor.
  * Compara sobreposição de [start, end) no mesmo dia.
  */
+/**
+ * Condição SQL "o horário continua livre", para gravar e conferir numa
+ * instrução só (INSERT ... SELECT ... WHERE / UPDATE ... WHERE). Mesma regra
+ * de `findConflict`: sobreposição com atendimento ativo do profissional,
+ * fora encaixe. Parâmetros na ordem de `semConflitoParams`.
+ */
+export const SEM_CONFLITO_SQL = `NOT EXISTS (
+  SELECT 1 FROM atendimentos x
+  WHERE x.tenant_id = ? AND x.profissional_id = ? AND x.scheduled_date = ?
+    AND x.is_encaixe = 0 AND x.status IN ('agendado', 'aguardando', 'em_atendimento')
+    AND x.id != ? AND ? < x.end_time AND ? > x.start_time)`;
+
+export function semConflitoParams(
+  tenant: string, profissionalId: number, dateISO: string, startTime: string, endTime: string, excludeId = 0,
+): unknown[] {
+  return [tenant, profissionalId, dateISO, excludeId, startTime, endTime];
+}
+
 export async function findConflict(opts: {
   tenant: string;
   profissionalId: number;

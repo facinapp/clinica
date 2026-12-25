@@ -8,7 +8,8 @@
  * o mesmo número e um deles falhava com erro 500 no índice único; e depois
  * de apagar um paciente, o `COUNT(*) + 1` repetia o prontuário de outro.
  *
- *  - ATD-N: um contador só para o D1 inteiro (`booking_counter`).
+ *  - ATD-N-XXXXXX: um contador só para o D1 inteiro (`booking_counter`) e
+ *    um final aleatório de 30 bits (o código público não é adivinhável).
  *  - P-NNNN e FAT-NNNN: um contador por clínica (`mrn:<tenant>`,
  *    `fat:<tenant>`), porque o número é da clínica. A troca de endereço move
  *    essas chaves junto (routes/auth.ts).
@@ -44,7 +45,32 @@ async function incrementar(key: string): Promise<number | null> {
   return Number.isFinite(next) ? next : null;
 }
 
-/** Próximo identificador de atendimento (ATD-1, ATD-2, ...), único no D1 inteiro. */
+/** Letras do final aleatório: base32 sem 0, 1, I e O (não se confundem ao ditar). */
+const ALFABETO_CODIGO = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+/** Final aleatório do código: 6 letras de 32 = 30 bits, de crypto.getRandomValues. */
+export function finalAleatorio(tamanho = 6): string {
+  const bytes = new Uint8Array(tamanho);
+  crypto.getRandomValues(bytes);
+  let out = "";
+  for (const b of bytes) out += ALFABETO_CODIGO[b & 31];
+  return out;
+}
+
+/**
+ * Código público no formato novo (`ATD-123-K7Q2MX`)? Só este formato é
+ * aceito na consulta, no cancelamento e na remarcação públicos: o número
+ * sozinho é sequencial e global (quem tem um código acha o do vizinho).
+ */
+export function codigoPublicoValido(codigo: string): boolean {
+  return /^[A-Z]{2,8}-\d+-[2-9A-HJ-NP-Z]{6}$/.test(codigo);
+}
+
+/**
+ * Próximo identificador de atendimento (ATD-1-K7Q2MX, ATD-2-...), único no
+ * D1 inteiro: o número sai do contador global e o final é aleatório (30
+ * bits), para o código não ser adivinhado a partir de outro.
+ */
 export async function nextAtendimentoIdentifier(): Promise<string> {
   if (!atdAlinhado) await alinharAtd();
   let next = await incrementar("booking_counter");
@@ -55,7 +81,7 @@ export async function nextAtendimentoIdentifier(): Promise<string> {
   }
   if (next === null) throw new Error("Contador de atendimentos indisponível.");
   const prefix = await get<{ value: string }>("SELECT value FROM _meta WHERE key = 'booking_prefix'");
-  return `${prefix?.value || "ATD"}-${next}`;
+  return `${prefix?.value || "ATD"}-${next}-${finalAleatorio()}`;
 }
 
 /**

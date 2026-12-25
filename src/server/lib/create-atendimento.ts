@@ -19,7 +19,7 @@ import { get, run } from "../db.ts";
 import { digitsOnly, isValidDateBR, isValidTimeBR, isValidPhoneBR, minutesToTime } from "../../shared/format.ts";
 import { nextAtendimentoIdentifier, nextPatientMrn, nextSenhaDoDia } from "./identifiers.ts";
 import { getSettings, horarioDoDia, isFolga, pixDaLoja, nomeDaLoja, type Settings } from "./settings.ts";
-import { findConflict } from "./atendimentos.ts";
+import { findConflict, SEM_CONFLITO_SQL, semConflitoParams } from "./atendimentos.ts";
 import { calcularSinal } from "./retencao.ts";
 import { buildPixPayload } from "../core/pix.ts";
 
@@ -153,7 +153,7 @@ export async function createAtendimento(
 
   const origemConsentimento = input.origem === "agendamento_publico" || !input.origem ? "agendamento_publico" : "painel";
   let paciente = await get<{ id: number; name: string }>(
-    "SELECT id, name FROM pacientes WHERE tenant_id = ? AND phone = ?",
+    "SELECT id, name FROM pacientes WHERE tenant_id = ? AND phone = ? AND excluido_em = ''",
     [tenant, telefone],
   );
   if (!paciente) {
@@ -199,20 +199,25 @@ export async function createAtendimento(
   const senha = isEncaixe ? await nextSenhaDoDia(tenant, input.data) : "";
   const status = isEncaixe ? "aguardando" : "agendado";
 
+  // Fora o encaixe, grava só se o horário continua livre, na mesma instrução
+  // (dois pedidos juntos no mesmo horário: um entra, o outro recebe 409).
   const res = await run(
     `INSERT INTO atendimentos (
        tenant_id, identifier, paciente_id, tipo_id, profissional_id,
        scheduled_date, start_time, end_time, status, origem, is_encaixe, senha,
        observacoes, termo_aceito, termo_aceito_em, total, sinal_valor, sinal_status, sinal_pix
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), ?, ?, ?, ?)`,
+     ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), ?, ?, ?, ?
+     WHERE ${isEncaixe ? "1" : SEM_CONFLITO_SQL}`,
     [
       tenant, identifier, paciente.id, tipo.id, profissional.id,
       input.data, input.hora, fimHora, status,
       input.origem ?? (isEncaixe ? "encaixe" : "agendamento_publico"),
       isEncaixe ? 1 : 0, senha,
       (input.observacoes ?? "").trim(), total, sinalValor, sinalStatus, sinalPix,
+      ...(isEncaixe ? [] : semConflitoParams(tenant, profissional.id, input.data, input.hora, fimHora)),
     ],
   );
+  if (!res.changes) return { ok: false, error: "Este profissional já tem atendimento neste horário." };
 
   return {
     ok: true,
