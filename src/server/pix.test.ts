@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildPixPayload, crc16ccitt, validatePixPayload } from "./lib/pix.ts";
+import { buildPixPayload, crc16ccitt, validatePixPayload } from "./core/pix.ts";
 
 test("Pix: CRC16-CCITT bate no payload gerado", () => {
   const payload = buildPixPayload({
@@ -10,7 +10,7 @@ test("Pix: CRC16-CCITT bate no payload gerado", () => {
     valor: 50,
     txid: "ATD1",
   });
-  assert.ok(payload.startsWith("000202"));
+  assert.ok(payload.startsWith("000201"));
   assert.ok(payload.includes("br.gov.bcb.pix"));
   assert.ok(validatePixPayload(payload));
   const body = payload.slice(0, -4);

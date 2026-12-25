@@ -12,7 +12,7 @@ import { nextAtendimentoIdentifier, nextPatientMrn, nextSenhaDoDia } from "./ide
 import { getSettings, horarioDoDia, isFolga, type Settings } from "./settings.ts";
 import { findConflict } from "./atendimentos.ts";
 import { calcularSinal } from "./retencao.ts";
-import { buildPixPayload } from "./pix.ts";
+import { buildPixPayload } from "../core/pix.ts";
 
 export interface CreateAtendimentoInput {
   tenant: string;

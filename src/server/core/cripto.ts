@@ -7,6 +7,10 @@
  * carregador de testes.
  *
  * Assinatura HMAC-SHA256 via WebCrypto — funciona no Workers e no Node.
+ *
+ * NÚCLEO COMUM (src/server/core/): igual nos 20 apps facin. Não edite aqui
+ * num app: edite na barbearia e rode `node scripts/sincronizar-core.mjs`.
+ * O teste core/core.test.ts falha se a cópia divergir.
  */
 function base64url(bytes: Uint8Array): string {
   let binary = "";
@@ -43,21 +47,49 @@ export function isValidPin(pin: string): boolean {
   return /^\d{4,8}$/.test(pin ?? "");
 }
 
+/**
+ * Hash do PIN e da senha: PBKDF2-SHA256 com sal aleatório, formato
+ * `pbkdf2$<iterações>$<sal>$<hash>`. 100 mil iterações é o teto do
+ * PBKDF2 no Workers. O formato antigo (`sal$sha256`, uma passada só)
+ * continua sendo aceito no login e é trocado pelo novo na hora.
+ */
+const PBKDF2_ITERACOES = 100_000;
+
+async function pbkdf2(segredo: string, salHex: string, iteracoes: number): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(segredo), "PBKDF2", false, ["deriveBits"]);
+  const sal = Uint8Array.from(salHex.match(/.{2}/g) ?? [], (h) => parseInt(h, 16));
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: sal, iterations: iteracoes }, key, 256);
+  return hex(new Uint8Array(bits));
+}
+
+function iguais(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
 export async function hashPin(pin: string): Promise<string> {
   const salt = hex(randomBytes(16));
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}:${pin}`));
-  return `${salt}$${hex(new Uint8Array(digest))}`;
+  return `pbkdf2$${PBKDF2_ITERACOES}$${salt}$${await pbkdf2(pin, salt, PBKDF2_ITERACOES)}`;
+}
+
+/** true quando o hash guardado ainda é o formato antigo e deve ser refeito no próximo login certo. */
+export function hashLegado(stored: string): boolean {
+  return !!stored && !stored.startsWith("pbkdf2$");
 }
 
 export async function verifyPin(pin: string, stored: string): Promise<boolean> {
+  if ((stored ?? "").startsWith("pbkdf2$")) {
+    const [, iter, salt, expected] = stored.split("$");
+    const n = Number(iter);
+    if (!salt || !expected || !Number.isInteger(n) || n < 1 || n > PBKDF2_ITERACOES) return false;
+    return iguais(await pbkdf2(pin, salt, n), expected);
+  }
   const [salt, expected] = (stored ?? "").split("$");
   if (!salt || !expected) return false;
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}:${pin}`));
-  const actual = hex(new Uint8Array(digest));
-  if (actual.length !== expected.length) return false;
-  let diff = 0;
-  for (let i = 0; i < actual.length; i++) diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
-  return diff === 0;
+  return iguais(hex(new Uint8Array(digest)), expected);
 }
 
 export function generateJwtSecret(): string {

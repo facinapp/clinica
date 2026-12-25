@@ -368,7 +368,7 @@ test("API: sinal isento sem chave Pix; pendente com chave", async () => {
   const comPix = await req2("/api/public/agendamentos", { method: "POST", body: BOOKING({ hora: "14:00" }) });
   assert.equal(comPix.body.sinal_valor, 40);
   assert.equal(comPix.body.atendimento.sinal_status, "pendente");
-  assert.ok(String(comPix.body.pix_payload).startsWith("000202"));
+  assert.ok(String(comPix.body.pix_payload).startsWith("000201"));
   const conf = await req2(`/api/owner/atendimentos/${comPix.body.atendimento.id}/sinal-confirmado`, {
     method: "POST", body: "{}",
   });
