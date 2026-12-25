@@ -73,3 +73,61 @@ test("google: só aceita token do nosso Client ID, válido, com e-mail verificad
   assert.equal(await verificarIdTokenGoogle("meu-client", "t", resposta({ ...bom, exp: "1" })), null);
   assert.equal(await verificarIdTokenGoogle("meu-client", "t", resposta(bom, false)), null, "Google recusou o token");
 });
+
+// limite.ts com um D1 de mentira em memória (node:sqlite), sem depender do app.
+async function carregarLimite() {
+  const { build } = await import("esbuild");
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE tentativas_login (chave TEXT PRIMARY KEY, tentativas INTEGER NOT NULL DEFAULT 0, janela_inicio INTEGER NOT NULL DEFAULT 0, bloqueado_ate INTEGER NOT NULL DEFAULT 0)");
+  (globalThis as Record<string, unknown>).__dbLimite = db;
+  const r = await build({
+    entryPoints: [new URL("limite.ts", PASTA).pathname], bundle: true, write: false, format: "esm", platform: "node",
+    plugins: [{ name: "db", setup(b) {
+      b.onResolve({ filter: /db\.js$/ }, () => ({ path: "db", namespace: "db" }));
+      b.onLoad({ filter: /.*/, namespace: "db" }, () => ({ loader: "js", contents: `
+        const d = () => globalThis.__dbLimite;
+        export async function get(sql, p = []) { return d().prepare(sql).get(...p) ?? null; }
+        export async function run(sql, p = []) { return d().prepare(sql).run(...p); }
+        export async function query(sql, p = []) { return d().prepare(sql).all(...p); }` }));
+    } }],
+  });
+  return import(`data:text/javascript;base64,${Buffer.from(r.outputFiles[0].text).toString("base64")}`);
+}
+
+test("limite: tentar barra a 6ª tentativa, e cada bloqueio seguido dobra", async () => {
+  const L = await carregarLimite();
+  const regra = { max: 5, janelaMs: 15 * 60_000, bloqueioMs: 15 * 60_000 };
+  let t = 1_000_000;
+  for (let i = 0; i < 5; i++) assert.equal(await L.tentar([["pin:a", regra]], t), 0, `tentativa ${i + 1}`);
+  assert.equal(await L.tentar([["pin:a", regra]], t), 15 * 60, "6ª barrada por 15 min");
+  // Enquanto bloqueada, insistir não aumenta o bloqueio.
+  assert.equal(await L.tentar([["pin:a", regra]], t + 60_000), 14 * 60);
+  // Passou o bloqueio: mais 5 tentativas e o próximo bloqueio é de 30 min.
+  t += 16 * 60_000;
+  for (let i = 0; i < 4; i++) assert.equal(await L.tentar([["pin:a", regra]], t), 0);
+  assert.equal(await L.tentar([["pin:a", regra]], t), 0);
+  assert.equal(await L.tentar([["pin:a", regra]], t), 30 * 60, "2º bloqueio dobra");
+  // Login certo limpa.
+  await L.limparTentativas("pin:a");
+  assert.equal(await L.tentar([["pin:a", regra]], t + 31 * 60_000), 0);
+  // Fora da janela, sem bloqueio, a contagem recomeça.
+  for (let i = 0; i < 4; i++) await L.tentar([["pin:b", regra]], t);
+  for (let i = 0; i < 5; i++) assert.equal(await L.tentar([["pin:b", regra]], t + 16 * 60_000), 0);
+});
+
+test("limite: rajada em paralelo não passa do máximo", async () => {
+  const L = await carregarLimite();
+  const regra = { max: 5, janelaMs: 15 * 60_000, bloqueioMs: 15 * 60_000 };
+  const r = await Promise.all(Array.from({ length: 50 }, () => L.tentar([["pin:p", regra], ["ip:1", { ...regra, max: 20 }]], 5_000)));
+  assert.equal(r.filter((s: number) => s === 0).length, 5);
+});
+
+test("limite: registrarTentativa (contar depois da falha) bloqueia ao chegar no máximo", async () => {
+  const L = await carregarLimite();
+  const regra = { max: 5, janelaMs: 15 * 60_000, bloqueioMs: 15 * 60_000 };
+  for (let i = 0; i < 4; i++) await L.registrarTentativa("senha:x", regra, 1000);
+  assert.equal(await L.segundosBloqueado(["senha:x"], 1000), 0);
+  await L.registrarTentativa("senha:x", regra, 1000);
+  assert.equal(await L.segundosBloqueado(["senha:x"], 1000), 15 * 60);
+});
