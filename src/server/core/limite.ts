@@ -23,20 +23,28 @@ export interface RegraLimite {
   max: number;
   janelaMs: number;
   bloqueioMs: number;
+  /** Teto em 24 h, contado à parte (chave `<chave>|dia`). Segura quem espera a janela vencer entre as rodadas. */
+  maxDia?: number;
+  /** false: todo bloqueio dura `bloqueioMs` (sem dobrar) e a janela recomeça sozinha. Padrão: true. */
+  progressivo?: boolean;
 }
 
 const MIN = 60 * 1000;
 
 /** Por tenant (PIN) ou por e-mail (senha): 5 erros em 15 min bloqueiam 15 min. */
-export const LIMITE_CONTA: RegraLimite = { max: 5, janelaMs: 15 * MIN, bloqueioMs: 15 * MIN };
+export const LIMITE_CONTA: RegraLimite = { max: 5, janelaMs: 15 * MIN, bloqueioMs: 15 * MIN, maxDia: 20 };
 /** Por IP, somando todos os logins: 20 erros em 15 min bloqueiam 30 min. */
-export const LIMITE_IP: RegraLimite = { max: 20, janelaMs: 15 * MIN, bloqueioMs: 30 * MIN };
+export const LIMITE_IP: RegraLimite = { max: 20, janelaMs: 15 * MIN, bloqueioMs: 30 * MIN, maxDia: 100 };
 /** Cadastros por IP: 5 por hora. */
 export const LIMITE_CADASTRO: RegraLimite = { max: 5, janelaMs: 60 * MIN, bloqueioMs: 60 * MIN };
-/** Criar algo numa rota pública (agendar, pedir, reservar), por IP e loja: 10 por hora. */
-export const LIMITE_PUBLICO: RegraLimite = { max: 10, janelaMs: 60 * MIN, bloqueioMs: 60 * MIN };
-/** Consultar, cancelar ou remarcar por código/telefone, por IP: 10 em 15 min. */
-export const LIMITE_CONSULTA: RegraLimite = { max: 10, janelaMs: 15 * MIN, bloqueioMs: 30 * MIN };
+/**
+ * Criar algo numa rota pública (agendar, pedir, reservar), por IP e loja: 30 por
+ * hora, sem dobrar (muita gente divide o mesmo IP: Wi-Fi da loja, operadora).
+ * Conte só depois de validar o pedido, para erro de formulário não pesar.
+ */
+export const LIMITE_PUBLICO: RegraLimite = { max: 30, janelaMs: 60 * MIN, bloqueioMs: 30 * MIN, progressivo: false };
+/** Consultar, cancelar ou remarcar por código + telefone, por IP e loja: 20 em 15 min, sem dobrar. */
+export const LIMITE_CONSULTA: RegraLimite = { max: 20, janelaMs: 15 * MIN, bloqueioMs: 15 * MIN, progressivo: false };
 
 const DIA = 24 * 60 * MIN;
 
@@ -63,8 +71,10 @@ async function ler(chave: string): Promise<Linha | null> {
 export async function segundosBloqueado(chaves: string[], agora: number = Date.now()): Promise<number> {
   let maior = 0;
   for (const chave of chaves) {
-    const row = await ler(chave);
-    if (row && row.bloqueado_ate > agora) maior = Math.max(maior, row.bloqueado_ate - agora);
+    for (const k of [chave, `${chave}|dia`]) {
+      const row = await ler(k);
+      if (row && row.bloqueado_ate > agora) maior = Math.max(maior, row.bloqueado_ate - agora);
+    }
   }
   return Math.ceil(maior / 1000);
 }
@@ -77,14 +87,23 @@ export async function segundosBloqueado(chaves: string[], agora: number = Date.n
  * Enquanto a chave está bloqueada a tentativa não conta, para o bloqueio não
  * crescer sozinho com pedidos de quem já está barrado.
  */
+/** As chaves que uma regra conta: a da janela e, com `maxDia`, a do dia. */
+function chavesDa(chave: string, regra: RegraLimite): Array<[string, RegraLimite]> {
+  const lista: Array<[string, RegraLimite]> = [[chave, regra]];
+  if (regra.maxDia && regra.maxDia > 0) {
+    lista.push([`${chave}|dia`, { max: regra.maxDia, janelaMs: DIA, bloqueioMs: DIA, progressivo: false }]);
+  }
+  return lista;
+}
+
 async function contar(chave: string, regra: RegraLimite, agora: number, folga: 0 | 1): Promise<Linha | null> {
   const max = Math.max(1, Math.floor(regra.max));
-  // Valores do SQL abaixo: ?1 chave, ?2 agora, ?3 max, ?4 bloqueio, ?5 janela, ?6 dia, ?7 folga.
-  const recomeca = "((tentativas < ?3 + ?7 AND ?2 - janela_inicio > ?5) OR (bloqueado_ate > 0 AND ?2 > bloqueado_ate + ?6))";
+  // Valores do SQL abaixo: ?1 chave, ?2 agora, ?3 max, ?4 bloqueio, ?5 janela, ?6 dia, ?7 folga, ?8 progressivo.
+  const recomeca = "(((tentativas < ?3 + ?7 OR ?8 = 0) AND ?2 - janela_inicio > ?5) OR (bloqueado_ate > 0 AND ?2 > bloqueado_ate + ?6))";
   const bloqueada = "(bloqueado_ate > ?2)";
   const nova = `(CASE WHEN ${bloqueada} THEN tentativas WHEN ${recomeca} THEN 1 ELSE tentativas + 1 END)`;
   const dispara = `(NOT ${bloqueada} AND ${nova} % (?3 + ?7) = 0)`;
-  const duracao = `MIN(?4 << MIN(${nova} / (?3 + ?7) - 1, 20), ?6)`;
+  const duracao = `(CASE WHEN ?8 = 0 THEN ?4 ELSE MIN(?4 << MIN(${nova} / (?3 + ?7) - 1, 20), ?6) END)`;
   const sql = `INSERT INTO tentativas_login (chave, tentativas, janela_inicio, bloqueado_ate)
     VALUES (?1, 1, ?2, CASE WHEN 1 % (?3 + ?7) = 0 THEN ?2 + ?4 ELSE 0 END)
     ON CONFLICT(chave) DO UPDATE SET
@@ -94,13 +113,13 @@ async function contar(chave: string, regra: RegraLimite, agora: number, folga: 0
       janela_inicio = CASE WHEN NOT ${bloqueada} AND ${recomeca} THEN ?2 ELSE janela_inicio END,
       tentativas = ${nova}
     RETURNING tentativas, janela_inicio, bloqueado_ate`;
-  const row = await get<Linha>(sql, [chave, agora, max, Math.floor(regra.bloqueioMs), Math.floor(regra.janelaMs), DIA, folga]);
+  const row = await get<Linha>(sql, [chave, agora, max, Math.floor(regra.bloqueioMs), Math.floor(regra.janelaMs), DIA, folga, regra.progressivo === false ? 0 : 1]);
   return row ?? null;
 }
 
 /** Conta uma falha (login errado, ou um cadastro feito). Bloqueia ao chegar no máximo. */
 export async function registrarTentativa(chave: string, regra: RegraLimite, agora: number = Date.now()): Promise<void> {
-  await contar(chave, regra, agora, 0);
+  for (const [k, r] of chavesDa(chave, regra)) await contar(k, r, agora, 0);
 }
 
 /**
@@ -112,8 +131,10 @@ export async function registrarTentativa(chave: string, regra: RegraLimite, agor
 export async function tentar(regras: Array<[string, RegraLimite]>, agora: number = Date.now()): Promise<number> {
   let espera = 0;
   for (const [chave, regra] of regras) {
-    const row = await contar(chave, regra, agora, 1);
-    if (row && row.bloqueado_ate > agora) espera = Math.max(espera, row.bloqueado_ate - agora);
+    for (const [k, r] of chavesDa(chave, regra)) {
+      const row = await contar(k, r, agora, 1);
+      if (row && row.bloqueado_ate > agora) espera = Math.max(espera, row.bloqueado_ate - agora);
+    }
   }
   return Math.ceil(espera / 1000);
 }
@@ -128,7 +149,7 @@ export async function devolverTentativa(chave: string): Promise<void> {
 
 /** Login certo: zera a chave da conta (o IP continua contando). */
 export async function limparTentativas(chave: string): Promise<void> {
-  await run("DELETE FROM tentativas_login WHERE chave = ?", [chave]).catch(() => undefined);
+  await run("DELETE FROM tentativas_login WHERE chave IN (?, ?)", [chave, `${chave}|dia`]).catch(() => undefined);
 }
 
 export function mensagemBloqueio(segundos: number): string {

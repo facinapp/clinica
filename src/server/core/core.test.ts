@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
-import { hashPin, verifyPin, hashLegado, signOwnerToken, verifyOwnerToken, isValidPin } from "./cripto.ts";
+import { hashPin, verifyPin, hashLegado, signOwnerToken, verifyOwnerToken, isValidPin, isValidPinNovo } from "./cripto.ts";
 import { buildPixPayload, validatePixPayload, chavePixValida } from "./pix.ts";
 import { verificarIdTokenGoogle } from "./google.ts";
 
@@ -74,25 +74,30 @@ test("google: só aceita token do nosso Client ID, válido, com e-mail verificad
   assert.equal(await verificarIdTokenGoogle("meu-client", "t", resposta(bom, false)), null, "Google recusou o token");
 });
 
-// limite.ts com um D1 de mentira em memória (node:sqlite), sem depender do app.
+// limite.ts com um D1 de mentira em memória (node:sqlite), sem esbuild nem o
+// db.ts do app: um gancho de import troca o "../db.js" do limite.ts.
+const DB_FALSO = `
+const d = () => globalThis.__dbLimite;
+export async function get(sql, p = []) { return d().prepare(sql).get(...p) ?? null; }
+export async function run(sql, p = []) { return d().prepare(sql).run(...p); }
+export async function query(sql, p = []) { return d().prepare(sql).all(...p); }`;
+let limiteMod: Promise<Record<string, any>> | null = null;
 async function carregarLimite() {
-  const { build } = await import("esbuild");
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(":memory:");
   db.exec("CREATE TABLE tentativas_login (chave TEXT PRIMARY KEY, tentativas INTEGER NOT NULL DEFAULT 0, janela_inicio INTEGER NOT NULL DEFAULT 0, bloqueado_ate INTEGER NOT NULL DEFAULT 0)");
   (globalThis as Record<string, unknown>).__dbLimite = db;
-  const r = await build({
-    entryPoints: [new URL("limite.ts", PASTA).pathname], bundle: true, write: false, format: "esm", platform: "node",
-    plugins: [{ name: "db", setup(b) {
-      b.onResolve({ filter: /db\.js$/ }, () => ({ path: "db", namespace: "db" }));
-      b.onLoad({ filter: /.*/, namespace: "db" }, () => ({ loader: "js", contents: `
-        const d = () => globalThis.__dbLimite;
-        export async function get(sql, p = []) { return d().prepare(sql).get(...p) ?? null; }
-        export async function run(sql, p = []) { return d().prepare(sql).run(...p); }
-        export async function query(sql, p = []) { return d().prepare(sql).all(...p); }` }));
-    } }],
-  });
-  return import(`data:text/javascript;base64,${Buffer.from(r.outputFiles[0].text).toString("base64")}`);
+  if (!limiteMod) {
+    const { register } = await import("node:module");
+    const alvo = "data:text/javascript," + encodeURIComponent(DB_FALSO);
+    const gancho = `export async function resolve(s, c, n) {
+      if (s === "../db.js" && (c.parentURL || "").includes("/core/limite.ts")) return { url: ${JSON.stringify(alvo)}, shortCircuit: true };
+      return n(s, c);
+    }`;
+    register("data:text/javascript," + encodeURIComponent(gancho));
+    limiteMod = import(new URL("limite.ts", PASTA).href + "?teste");
+  }
+  return limiteMod;
 }
 
 test("limite: tentar barra a 6ª tentativa, e cada bloqueio seguido dobra", async () => {
@@ -130,4 +135,32 @@ test("limite: registrarTentativa (contar depois da falha) bloqueia ao chegar no 
   assert.equal(await L.segundosBloqueado(["senha:x"], 1000), 0);
   await L.registrarTentativa("senha:x", regra, 1000);
   assert.equal(await L.segundosBloqueado(["senha:x"], 1000), 15 * 60);
+});
+
+test("limite: com maxDia, esperar a janela vencer entre as rodadas não passa do teto do dia", async () => {
+  const L = await carregarLimite();
+  const regra = { max: 5, janelaMs: 15 * 60_000, bloqueioMs: 15 * 60_000, maxDia: 20 };
+  let liberadas = 0;
+  for (let rodada = 0; rodada < 20; rodada++) {
+    const t = 10_000_000 + rodada * 16 * 60_000; // 5 tentativas a cada 16 min
+    for (let i = 0; i < 5; i++) if ((await L.tentar([["pin:d", regra]], t)) === 0) liberadas++;
+  }
+  assert.equal(liberadas, 20, "no máximo 20 por dia");
+});
+
+test("limite: regra não progressiva não dobra e recomeça sozinha", async () => {
+  const L = await carregarLimite();
+  const regra = { max: 3, janelaMs: 60_000, bloqueioMs: 60_000, progressivo: false };
+  for (let i = 0; i < 3; i++) assert.equal(await L.tentar([["pub:x", regra]], 0), 0);
+  assert.equal(await L.tentar([["pub:x", regra]], 0), 60);
+  for (let i = 0; i < 3; i++) assert.equal(await L.tentar([["pub:x", regra]], 61_000 + 1), 0);
+  assert.equal(await L.tentar([["pub:x", regra]], 61_000 + 1), 60, "o segundo bloqueio não dobra");
+});
+
+test("cripto: PIN novo pede 6 a 8 dígitos; o antigo de 4 continua válido para entrar", () => {
+  assert.equal(isValidPinNovo("1234"), false);
+  assert.equal(isValidPinNovo("123456"), true);
+  assert.equal(isValidPinNovo("12345678"), true);
+  assert.equal(isValidPinNovo("123456789"), false);
+  assert.equal(isValidPin("1234"), true);
 });

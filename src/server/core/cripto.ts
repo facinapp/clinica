@@ -48,6 +48,15 @@ export function isValidPin(pin: string): boolean {
 }
 
 /**
+ * PIN novo (criar ou trocar): 6 a 8 dígitos. PIN de 4 dígitos cai por
+ * tentativa e erro mesmo com limite; os antigos continuam entrando
+ * (`isValidPin`) até o dono trocar.
+ */
+export function isValidPinNovo(pin: string): boolean {
+  return /^\d{6,8}$/.test(pin);
+}
+
+/**
  * Hash do PIN e da senha: PBKDF2-SHA256 com sal aleatório, formato
  * `pbkdf2$<iterações>$<sal>$<hash>`. 100 mil iterações é o teto do
  * PBKDF2 no Workers. O formato antigo (`sal$sha256`, uma passada só)
