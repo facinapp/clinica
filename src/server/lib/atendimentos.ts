@@ -82,9 +82,9 @@ const ATENDIMENTO_SELECT = `
          COALESCE(p.alergias, '') as paciente_alergias,
          t.name as tipo_name, pr.name as profissional_name
   FROM atendimentos a
-  LEFT JOIN pacientes p ON p.id = a.paciente_id
-  LEFT JOIN tipos_atendimento t ON t.id = a.tipo_id
-  LEFT JOIN profissionais pr ON pr.id = a.profissional_id
+  LEFT JOIN pacientes p ON p.id = a.paciente_id AND p.tenant_id = a.tenant_id
+  LEFT JOIN tipos_atendimento t ON t.id = a.tipo_id AND t.tenant_id = a.tenant_id
+  LEFT JOIN profissionais pr ON pr.id = a.profissional_id AND pr.tenant_id = a.tenant_id
 `;
 
 export async function getAtendimento(tenant: string, id: number): Promise<AtendimentoRow | null> {
@@ -209,7 +209,7 @@ export async function caixaDoDia(tenant: string, dateISO: string): Promise<Caixa
      FROM faturamento_pagamentos fp
      JOIN faturamentos f ON f.id = fp.faturamento_id AND f.tenant_id = fp.tenant_id
      JOIN atendimentos a ON a.id = f.atendimento_id AND a.tenant_id = f.tenant_id
-     LEFT JOIN profissionais pr ON pr.id = a.profissional_id
+     LEFT JOIN profissionais pr ON pr.id = a.profissional_id AND pr.tenant_id = a.tenant_id
      WHERE fp.tenant_id = ? AND substr(fp.recebido_em, 1, 10) = ? AND f.anulado = 0`,
     [tenant, dateISO],
   );
@@ -217,7 +217,7 @@ export async function caixaDoDia(tenant: string, dateISO: string): Promise<Caixa
     total: number; forma_pagamento: string; profissional_id: number; profissional_name: string;
   }>(
     `SELECT a.total, a.forma_pagamento, a.profissional_id, COALESCE(pr.name, '') as profissional_name
-     FROM atendimentos a LEFT JOIN profissionais pr ON pr.id = a.profissional_id
+     FROM atendimentos a LEFT JOIN profissionais pr ON pr.id = a.profissional_id AND pr.tenant_id = a.tenant_id
      WHERE a.tenant_id = ? AND a.scheduled_date = ? AND a.status = 'concluido'
        AND a.forma_pagamento != ''`,
     [tenant, dateISO],

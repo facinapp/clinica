@@ -42,8 +42,8 @@ export async function listInternacoesAtivas(tenant: string): Promise<InternacaoR
   return query<InternacaoRow>(
     `SELECT i.*, l.codigo as leito_codigo, p.name as paciente_name
      FROM internacoes i
-     JOIN leitos l ON l.id = i.leito_id
-     JOIN pacientes p ON p.id = i.paciente_id
+     JOIN leitos l ON l.id = i.leito_id AND l.tenant_id = i.tenant_id
+     JOIN pacientes p ON p.id = i.paciente_id AND p.tenant_id = i.tenant_id
      WHERE i.tenant_id = ? AND i.status = 'ativa'
      ORDER BY i.admitido_em`,
     [tenant],
@@ -104,8 +104,8 @@ export async function admitir(
   const internacao = await get<InternacaoRow>(
     `SELECT i.*, l.codigo as leito_codigo, p.name as paciente_name
      FROM internacoes i
-     JOIN leitos l ON l.id = i.leito_id
-     JOIN pacientes p ON p.id = i.paciente_id
+     JOIN leitos l ON l.id = i.leito_id AND l.tenant_id = i.tenant_id
+     JOIN pacientes p ON p.id = i.paciente_id AND p.tenant_id = i.tenant_id
      WHERE i.id = ? AND i.tenant_id = ?`,
     [Number(res.lastInsertRowid), tenant],
   );

@@ -18,7 +18,7 @@ mensagensRoutes.get("/api/mensagens", async (c) => {
   const tenant = tenantId(c);
   const rows = await query(
     `SELECT m.*, COUNT(e.id) as envios, SUM(CASE WHEN e.status = 'enviado' THEN 1 ELSE 0 END) as enviados
-     FROM mensagens_agendadas m LEFT JOIN mensagem_envios e ON e.mensagem_id = m.id
+     FROM mensagens_agendadas m LEFT JOIN mensagem_envios e ON e.mensagem_id = m.id AND e.tenant_id = m.tenant_id
      WHERE m.tenant_id = ? GROUP BY m.id ORDER BY m.created_at DESC`,
     [tenant],
   );
@@ -70,7 +70,7 @@ mensagensRoutes.get("/api/mensagens/:id", async (c) => {
   if (!mensagem) return c.json({ error: "Mensagem não encontrada." }, 404);
   const envios = await query(
     `SELECT e.*, p.name as paciente_name, p.phone as paciente_phone
-     FROM mensagem_envios e LEFT JOIN pacientes p ON p.id = e.paciente_id
+     FROM mensagem_envios e LEFT JOIN pacientes p ON p.id = e.paciente_id AND p.tenant_id = e.tenant_id
      WHERE e.tenant_id = ? AND e.mensagem_id = ? ORDER BY p.name`,
     [tenant, Number(c.req.param("id"))],
   );

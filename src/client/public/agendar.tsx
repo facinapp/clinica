@@ -305,7 +305,10 @@ export function Agendar() {
           <input class="field" value={observacoes} onInput={(e) => setObservacoes((e.target as HTMLInputElement).value)} />
           <label style={{ display: "flex", gap: 10, alignItems: "flex-start", marginTop: 16, fontSize: 14, color: "#4A4640" }}>
             <input type="checkbox" checked={termo} onChange={(e) => setTermo((e.target as HTMLInputElement).checked)} style={{ marginTop: 4 }} />
-            Aceito o termo de responsabilidade e a política de privacidade.
+            <span>
+              Autorizo a clínica a usar meus dados, inclusive os de saúde, para o meu atendimento, e
+              aceito o termo de responsabilidade e a <a href={`/privacidade${qs}`} target="_blank" rel="noopener">política de privacidade</a>.
+            </span>
           </label>
           <button class="btn-primary" style={{ marginTop: 20 }} disabled={carregando} onClick={confirmar}>
             {carregando ? "Agendando..." : "Confirmar agendamento"}

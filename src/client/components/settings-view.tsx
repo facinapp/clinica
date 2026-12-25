@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { api, mensagemErro } from "../api";
+import { api, mensagemErro, setToken } from "../api";
 import { useResource } from "../lib/use-resource";
 import { Card } from "./ui/card";
 import { ScreenState } from "./ui/screen-state";
@@ -15,6 +15,9 @@ interface Settings {
   retorno_dias: number;
   sinal_tipo: string;
   sinal_valor: number;
+  pix_chave: string;
+  pix_nome: string;
+  pix_cidade: string;
   dias_semana: string[];
 }
 
@@ -66,7 +69,9 @@ export function SettingsView() {
     setErro("");
     setOk("");
     try {
-      const d = await api<{ tenant: string }>("POST", "/api/auth/slug", { slug });
+      const d = await api<{ tenant: string; token?: string }>("POST", "/api/auth/slug", { slug });
+      // O token antigo era do endereço antigo: guarda o novo para seguir logado.
+      if (d.token) setToken(d.token, d.tenant);
       setSlug(d.tenant);
       setOk(`Endereço atualizado: /p/${d.tenant}`);
     } catch (e) {
@@ -107,6 +112,14 @@ export function SettingsView() {
                 <input id="sinal-valor" class="field font-mono" type="number" value={base.sinal_valor} onInput={(e) => setS({ ...base, sinal_valor: Number((e.target as HTMLInputElement).value) })} />
               </>
             )}
+            <h2 class="section-title">Pix da clínica</h2>
+            <p class="row-detail">O sinal cai nesta chave. Sem chave, a agenda não mostra Pix.</p>
+            <label class="label" htmlFor="pix-chave">Chave Pix (CPF/CNPJ só números, celular com +55, e-mail ou chave aleatória)</label>
+            <input id="pix-chave" class="field" autoComplete="off" maxLength={77} value={base.pix_chave ?? ""} onInput={(e) => setS({ ...base, pix_chave: (e.target as HTMLInputElement).value })} />
+            <label class="label" htmlFor="pix-nome">Nome de quem recebe</label>
+            <input id="pix-nome" class="field" maxLength={25} value={base.pix_nome ?? ""} onInput={(e) => setS({ ...base, pix_nome: (e.target as HTMLInputElement).value })} />
+            <label class="label" htmlFor="pix-cidade">Cidade</label>
+            <input id="pix-cidade" class="field" maxLength={15} value={base.pix_cidade ?? ""} onInput={(e) => setS({ ...base, pix_cidade: (e.target as HTMLInputElement).value })} />
             <h2 class="section-title">Expediente</h2>
             {(base.dias_semana ?? []).map((nome, i) => {
               const dia = base.horarios[String(i)] ?? { aberto: false, inicio: "07:00", fim: "19:00" };
@@ -141,7 +154,7 @@ export function SettingsView() {
             <button type="button" class="btn-secondary" onClick={trocarSenha}>Definir senha</button>
 
             <h2 class="section-title">Endereço público</h2>
-            <p class="row-detail">Página da clínica: /p/{slug || "..."}</p>
+            <p class="row-detail">Página da clínica: /p/{slug || "..."}. Dá para trocar uma vez só, antes do plano pago.</p>
             <label class="label" htmlFor="slug">Endereço</label>
             <input id="slug" class="field" value={slug} onInput={(e) => setSlug((e.target as HTMLInputElement).value)} />
             <button type="button" class="btn-secondary" onClick={trocarSlug}>Trocar endereço</button>

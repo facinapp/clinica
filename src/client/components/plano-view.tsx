@@ -1,40 +1,9 @@
-import { useState } from "preact/hooks";
-import { api, mensagemErro } from "../api";
-import { formatBRL } from "../lib/format";
 import { usePlano, type PlanoEstado } from "../plano-context";
 import { AssinarThelinkpays, useThelinkpays } from "./assinar-thelinkpays";
 
 export function PlanoView() {
   const tlp = useThelinkpays();
   const { plano, carregando, erro, reload } = usePlano();
-  const [aviso, setAviso] = useState("");
-  const [salvando, setSalvando] = useState(false);
-
-  async function definir(nome: "pago" | "gratis") {
-    setAviso("");
-    setSalvando(true);
-    try {
-      await api("POST", "/api/owner/plano", { plano: nome });
-      reload();
-    } catch (e) {
-      setAviso(mensagemErro(e));
-    } finally {
-      setSalvando(false);
-    }
-  }
-
-  async function extras(quantidade: number) {
-    setAviso("");
-    setSalvando(true);
-    try {
-      await api("POST", "/api/owner/plano/extras", { profissionais_extras: quantidade });
-      reload();
-    } catch (e) {
-      setAviso(mensagemErro(e));
-    } finally {
-      setSalvando(false);
-    }
-  }
 
   if (carregando && !plano) return <p class="screen-lead">Carregando o plano...</p>;
   if (erro && !plano) return <p class="banner-erro">{erro}</p>;
@@ -44,7 +13,6 @@ export function PlanoView() {
     <section>
       <h1 class="screen-title">Plano</h1>
       <p class="screen-lead">{plano.aviso_texto}</p>
-      {aviso && <p class="banner-erro" role="alert">{aviso}</p>}
       <Uso plano={plano} />
       <div class="plano-grid">
         <article class="card">
@@ -62,37 +30,9 @@ export function PlanoView() {
         </article>
       </div>
       <AssinarThelinkpays estado={tlp} />
-      {!tlp?.ligado && (<>
-      <h2 class="section-title">Proposta de valor</h2>
-      <p class="row-detail">Nada abaixo é cobrança. Os números aguardam a decisão do facin. A ativação é manual.</p>
-      <ul class="proposta">
-        <li>Plano pago: {formatBRL(plano.proposta.mensal)} por mês</li>
-        <li>No ano, a proposta equivale a {formatBRL(plano.proposta.anual_por_mes)} por mês</li>
-        <li>Profissional de saúde extra: {formatBRL(plano.proposta.profissional_extra)} por mês</li>
-      </ul>
-      {plano.plano === "gratis" ? (
-        <button type="button" class="btn-primary" disabled={salvando} onClick={() => definir("pago")}>
-          {salvando ? "Salvando..." : "Ativar plano pago manualmente"}
-        </button>
-      ) : (
-        <button type="button" class="btn-secondary" disabled={salvando} onClick={() => definir("gratis")}>
-          Voltar ao grátis
-        </button>
+      {!tlp?.ligado && plano.plano === "gratis" && (
+        <p class="row-detail">Para ativar o plano pago, fale com o suporte do facin.</p>
       )}
-      {plano.plano === "pago" && (
-        <div style={{ marginTop: 16 }}>
-          <p class="row-title">Profissionais de saúde extras: {plano.profissionais_extras}</p>
-          <div class="action-row">
-            <button type="button" class="btn-secondary slim" onClick={() => extras(plano.profissionais_extras + 1)}>
-              Somar 1
-            </button>
-            <button type="button" class="btn-secondary slim" disabled={plano.profissionais_extras === 0} onClick={() => extras(plano.profissionais_extras - 1)}>
-              Tirar 1
-            </button>
-          </div>
-        </div>
-      )}
-      </>)}
     </section>
   );
 }

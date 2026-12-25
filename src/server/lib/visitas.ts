@@ -100,7 +100,7 @@ export async function registrarVisita(
 export async function getVisita(tenant: string, id: number): Promise<VisitaRow | null> {
   return get<VisitaRow>(
     `SELECT v.*, pr.name as profissional_name
-     FROM visitas v LEFT JOIN profissionais pr ON pr.id = v.profissional_id
+     FROM visitas v LEFT JOIN profissionais pr ON pr.id = v.profissional_id AND pr.tenant_id = v.tenant_id
      WHERE v.id = ? AND v.tenant_id = ?`,
     [id, tenant],
   );
@@ -109,7 +109,7 @@ export async function getVisita(tenant: string, id: number): Promise<VisitaRow |
 export async function listVisitasPaciente(tenant: string, pacienteId: number): Promise<VisitaRow[]> {
   return query<VisitaRow>(
     `SELECT v.*, pr.name as profissional_name
-     FROM visitas v LEFT JOIN profissionais pr ON pr.id = v.profissional_id
+     FROM visitas v LEFT JOIN profissionais pr ON pr.id = v.profissional_id AND pr.tenant_id = v.tenant_id
      WHERE v.tenant_id = ? AND v.paciente_id = ?
      ORDER BY v.visit_date DESC, v.id DESC`,
     [tenant, pacienteId],
