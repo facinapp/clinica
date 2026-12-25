@@ -10,8 +10,10 @@ dist-ssr
 
 # Facin
 .wrangler/
-data.db-shm
-data.db-wal
+.dev.vars
+*.db
+*.db-shm
+*.db-wal
 
 # Editor directories and files
 .vscode/*
