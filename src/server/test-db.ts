@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import type { Database, DbRunResult } from "./db.ts";
+import type { Comando, Database, DbRunResult } from "./db.ts";
 
 export function makeTestDb(): { db: Database; sqlite: DatabaseSync } {
   const sqlite = new DatabaseSync(":memory:");
@@ -30,6 +30,17 @@ export function makeTestDb(): { db: Database; sqlite: DatabaseSync } {
     },
     async exec(sql: string): Promise<void> {
       sqlite.exec(sql);
+    },
+    // Igual ao D1: tudo numa transação, sem await no meio.
+    async batch(comandos: Comando[]): Promise<void> {
+      sqlite.exec("BEGIN");
+      try {
+        for (const cmd of comandos) sqlite.prepare(cmd.sql).run(...((cmd.params ?? []) as never[]));
+        sqlite.exec("COMMIT");
+      } catch (err) {
+        sqlite.exec("ROLLBACK");
+        throw err;
+      }
     },
   };
   return { db, sqlite };

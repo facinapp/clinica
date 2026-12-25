@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { canTransition, ALLOWED_TRANSITIONS } from "./lib/atendimentos.ts";
 import { calcularSinal, arredondarCentavos } from "./lib/retencao.ts";
 import { statusFromTotais } from "./lib/faturamento.ts";
-import { isValidPin, hashPin, verifyPin, signOwnerToken, verifyOwnerToken } from "./lib/owner-crypto.ts";
+import { isValidPin, hashPin, verifyPin, signOwnerToken, verifyOwnerToken } from "./core/cripto.ts";
 import { dueISO, janelaVencida } from "./lib/lembretes.ts";
 
 test("fila: transições permitidas da máquina de status", () => {

@@ -1,7 +1,10 @@
 /**
  * Ligação com o thelinkpays: é lá que o plano pago deste app é vendido.
  *
- *  - A conta (account) no thelinkpays é o `tenant_id`. Nunca o e-mail.
+ *  - A conta (account) no thelinkpays é `tenants.conta_id`: aleatória no
+ *    cadastro, o próprio `tenant_id` nas clínicas antigas. Nunca o e-mail.
+ *    Ela vai junto na troca de endereço, então a assinatura paga não fica
+ *    presa ao endereço antigo (que outra pessoa pode cadastrar depois).
  *  - Quem decide o que o grátis libera continua sendo o plano local
  *    (tabela tenant_plano). Este arquivo só sincroniza a linha do tenant:
  *      pago no thelinkpays  -> plano 'pago', origem 'thelinkpays';
@@ -15,7 +18,7 @@
  * pedido, antes das rotas.
  */
 import { get, run } from "../db.ts";
-import { createThelinkpays, type Thelinkpays, type ThelinkpaysPlan } from "./thelinkpays-sdk.ts";
+import { createThelinkpays, type Thelinkpays, type ThelinkpaysPlan } from "../core/thelinkpays-sdk.ts";
 
 const TABELA = "tenant_plano";
 
@@ -41,11 +44,19 @@ export function thelinkpaysLigado(): boolean {
   return cliente !== null;
 }
 
+/** Conta do tenant no thelinkpays (`tenants.conta_id`; sem ela, o tenant_id). */
+export async function contaDoTenant(tenant: string): Promise<string> {
+  const row = await get<{ conta_id: string }>(
+    "SELECT conta_id FROM tenants WHERE tenant_id = ?", [tenant],
+  ).catch(() => null);
+  return row?.conta_id || tenant;
+}
+
 /** Plano do tenant no thelinkpays, ou null quando desligado ou fora do ar. */
 export async function planoThelinkpays(tenant: string): Promise<ThelinkpaysPlan | null> {
   if (!cliente) return null;
   try {
-    return await cliente.plan(tenant);
+    return await cliente.plan(await contaDoTenant(tenant));
   } catch (err) {
     const e = err as { status?: number; code?: string; message?: string };
     console.error("thelinkpays: plano indisponível", e.status ?? 0, e.code ?? "", e.message ?? "");
@@ -74,7 +85,7 @@ async function linhaLocal(tenant: string): Promise<{ plano: string; origem: stri
  * `atualizar` ignora a resposta guardada (volta do pagamento).
  */
 export async function sincronizarPlano(tenant: string, atualizar = false): Promise<SincronizacaoPlano> {
-  if (atualizar) cliente?.refresh(tenant);
+  if (atualizar && cliente) cliente.refresh(await contaDoTenant(tenant));
   const remoto = await planoThelinkpays(tenant);
   try {
     if (remoto?.plan === "paid") {
@@ -106,5 +117,5 @@ export async function sincronizarPlano(tenant: string, atualizar = false): Promi
 /** Link de uso único (30 min) para o tenant assinar o plano pago. */
 export async function linkDeUpgrade(tenant: string, returnUrl: string): Promise<string | null> {
   if (!cliente) return null;
-  return cliente.upgradeUrl(tenant, returnUrl);
+  return cliente.upgradeUrl(await contaDoTenant(tenant), returnUrl);
 }

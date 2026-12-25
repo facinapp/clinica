@@ -1,0 +1,13 @@
+{
+  "origem": "facinapp/barbearia",
+  "arquivos": {
+    "README.md": "d6035e74b8f20c54929235814b3b60b291b762b1d7c23f162a9fa4e1a331cb51",
+    "cobranca.ts": "70b90c4f74b7ed64e2a4b0109f074d162ff783ba82a32e676d4321adf5002811",
+    "core.test.ts": "e21ebdc3e916904ed43f6e86587c1a687c63db42c7b4e404e514bab81d6a06af",
+    "cripto.ts": "99cf285cc87fd8c3ef908163c62f14fbddd902393193facd35b620d9a1b49c02",
+    "google.ts": "c8530d4d3cef0d798b1f7b352a12dbcf301bd4284e2a9afa3b885988fa4c4c7b",
+    "limite.ts": "7a08f3a269cda64d541c5266d1b19b644236e514cb87eccd5c582f60158e90d4",
+    "pix.ts": "149ff373167ad7dccc77108e38c329644c7731ddbb16ef9efb8a7ccae4af78ea",
+    "thelinkpays-sdk.ts": "cd61acb83206b94ada69462298366a21606c2e08815e6841bba2cddee994da97"
+  }
+}

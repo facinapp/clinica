@@ -1,27 +1,29 @@
 /**
- * Guarda de /api/owner/* com Cloudflare Access configurado.
- * O Access é portão de página; o login do produto (conta ou PIN)
- * sustenta o painel sozinho, sem header CF-Access-JWT-Assertion.
+ * requireOwnerStrict aceita só o token do produto (conta ou PIN) assinado
+ * com o segredo do próprio tenant. Não existe mais Cloudflare Access: as
+ * variáveis CF_ACCESS_* do ambiente não mudam nada (nem abrem, nem fecham).
  */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
+import { comoDono, atendimentoNoBanco } from "./test-helpers.ts";
 import { run } from "./db.ts";
 
+// Variáveis antigas do Access: ficam no ambiente para provar que não mudam nada.
 const ACCESS_ENV = {
   CF_ACCESS_TEAM_DOMAIN: "facin.cloudflareaccess.com",
   CF_ACCESS_AUD: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
 };
 
 function setup(envExtra: Record<string, unknown> = {}) {
-  const { db } = makeTestDb();
+  const { db, sqlite } = makeTestDb();
   const app = createApp();
   const env = { DB: db as never, FACIN_TENANT_ID: "default", ...envExtra };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
     const res = await app.request(path, {
       ...init,
-      headers: { "content-type": "application/json", ...(headers ?? {}) },
+      headers: { "content-type": "application/json", ...(await comoDono(sqlite, path, headers ?? {})) },
     }, env);
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
@@ -74,7 +76,7 @@ test("owner-strict: sem token → 401; token de outro tenant → 401", async () 
   assert.equal(a.res.status, 201, JSON.stringify(a.body));
   assert.equal(b.res.status, 201, JSON.stringify(b.body));
 
-  const sem = await req("/api/owner/pacientes");
+  const sem = await req("/api/owner/pacientes", undefined, { authorization: "" });
   assert.equal(sem.res.status, 401);
 
   const cruzado = await req(
@@ -89,16 +91,17 @@ test("owner-strict: sem token → 401; token de outro tenant → 401", async () 
   assert.equal(bad.res.status, 401);
 });
 
-test("owner-strict: sessão por PIN → 200 com Access configurado", async () => {
-  const { req } = setup(ACCESS_ENV);
+test("owner-strict: sessão por PIN → 200 (variáveis do Access não mudam nada)", async () => {
+  const segredo = "suporte-segredo-de-teste-com-32-chars";
+  const { req } = setup({ ...ACCESS_ENV, FACIN_SUPORTE_TOKEN: segredo });
   const setupPin = await req("/api/owner/setup", {
     method: "POST",
-    body: JSON.stringify({ pin: "4321" }),
-  });
+    body: JSON.stringify({ pin: "654321" }),
+  }, { "x-facin-suporte": segredo });
   assert.equal(setupPin.res.status, 200, JSON.stringify(setupPin.body));
   const login = await req("/api/owner/login", {
     method: "POST",
-    body: JSON.stringify({ pin: "4321" }),
+    body: JSON.stringify({ pin: "654321" }),
   });
   assert.equal(login.res.status, 200, JSON.stringify(login.body));
   const token = login.body.token as string;
@@ -106,7 +109,8 @@ test("owner-strict: sessão por PIN → 200 com Access configurado", async () =>
   assert.equal(pacientes.res.status, 200, JSON.stringify(pacientes.body));
   const me = await req("/api/owner/me", undefined, auth(token));
   assert.equal(me.res.status, 200, JSON.stringify(me.body));
-  assert.equal(me.body.iss, "pin");
+  assert.equal(me.body.iss, "facin");
+  assert.equal(me.body.tenant, "default");
 });
 
 test("owner-strict: ajustes mostram tenants.nome quando configuracoes.nome está vazio e salvam nesse campo", async () => {
@@ -142,10 +146,13 @@ test("owner-strict: ajustes mostram tenants.nome quando configuracoes.nome está
   assert.equal(again.body.nome, "Clínica Nome Salvo");
 });
 
-test("owner-strict: com Access, sem credencial segue 401; rotas públicas seguem 200", async () => {
+test("owner-strict: sem credencial 401, com ou sem as variáveis do Access; rotas públicas seguem 200", async () => {
+  for (const env of [ACCESS_ENV, {}]) {
+    const { req: r } = setup(env);
+    assert.equal((await r("/api/owner/resumo", undefined, { authorization: "" })).res.status, 401);
+    assert.equal((await r("/api/owner/caixa", undefined, { authorization: "" })).res.status, 401);
+  }
   const { req } = setup(ACCESS_ENV);
-  assert.equal((await req("/api/owner/resumo")).res.status, 401);
-  assert.equal((await req("/api/owner/caixa")).res.status, 401);
   const pub = await req("/api/public/tipos");
   assert.equal(pub.res.status, 200);
   assert.ok(pub.body.tipos.length >= 4);

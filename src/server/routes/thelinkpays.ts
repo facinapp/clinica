@@ -9,14 +9,11 @@ import { linkDeUpgrade, sincronizarPlano, thelinkpaysLigado } from "../lib/theli
 
 export const thelinkpaysRoutes = new Hono();
 
-// Com o thelinkpays ligado, o plano pago (e o que se paga à parte) só vem da
-// assinatura: o dono não marca o pago sozinho pelo painel. Sem o
-// thelinkpays, a rota do app segue como antes.
-thelinkpaysRoutes.on(["POST", "PUT", "PATCH"], ["/api/owner/plano", "/api/owner/plano/*"], async (c, next) => {
-  if (thelinkpaysLigado()) {
-    return c.json({ error: "O plano pago agora é assinado pelo thelinkpays. Use o botão Assinar o plano pago." }, 403);
-  }
-  await next();
+// O plano pago (e o que se paga à parte, como profissionais extras) só vem
+// da assinatura no thelinkpays ou do suporte, direto no banco. O dono nunca
+// marca o pago sozinho pelo painel, com ou sem o thelinkpays.
+thelinkpaysRoutes.on(["POST", "PUT", "PATCH"], ["/api/owner/plano", "/api/owner/plano/*"], (c) => {
+  return c.json({ error: "O plano pago é assinado pelo thelinkpays. Use o botão Assinar o plano pago." }, 403);
 });
 
 thelinkpaysRoutes.get("/api/plano/thelinkpays", async (c) => {

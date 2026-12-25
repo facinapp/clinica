@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
+import { comoDono, atendimentoNoBanco } from "./test-helpers.ts";
 
 function isoOf(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -20,13 +21,13 @@ function nextSunday(): string {
 }
 
 function setup(envExtra: Record<string, unknown> = {}) {
-  const { db } = makeTestDb();
+  const { db, sqlite } = makeTestDb();
   const app = createApp();
   const env = { DB: db as never, FACIN_SHOP_NAME: "Clínica Piloto", ...envExtra };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
     const res = await app.request(path, {
       ...init,
-      headers: { "content-type": "application/json", ...(headers ?? {}) },
+      headers: { "content-type": "application/json", ...(await comoDono(sqlite, path, headers ?? {})) },
     }, env);
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
@@ -41,14 +42,14 @@ const BOOKING = (over: Record<string, unknown> = {}) => JSON.stringify({
 });
 
 test("API: health responde facin-clinica", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const { res, body } = await req("/api/health");
   assert.equal(res.status, 200);
   assert.equal(body.app, "facin-clinica");
 });
 
 test("API: seed carrega tipos, profissionais, pacientes e leitos", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const tipos = await req("/api/public/tipos");
   assert.equal(tipos.res.status, 200);
   assert.ok(tipos.body.tipos.length >= 4);
@@ -75,10 +76,10 @@ test("API: seed carrega tipos, profissionais, pacientes e leitos", async () => {
 });
 
 test("API: agendamento público cria ATD-N", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const { res, body } = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   assert.equal(res.status, 201);
-  assert.equal(body.identifier, "ATD-1");
+  assert.match(String(body.identifier), /^ATD-1-[2-9A-HJ-NP-Z]{6}$/);
   assert.equal(body.atendimento.status, "agendado");
   assert.equal(body.total, 150);
   assert.equal(body.sinal_valor, 0);
@@ -86,7 +87,7 @@ test("API: agendamento público cria ATD-N", async () => {
 });
 
 test("API: agendamento rejeita telefone sem DDD, termo e domingo", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const noDdd = await req("/api/public/agendamentos", { method: "POST", body: BOOKING({ telefone: "99999-8888" }) });
   assert.equal(noDdd.res.status, 400);
   const noTermo = await req("/api/public/agendamentos", { method: "POST", body: BOOKING({ termo_aceito: false }) });
@@ -97,7 +98,7 @@ test("API: agendamento rejeita telefone sem DDD, termo e domingo", async () => {
 });
 
 test("API: disponibilidade lista horários; domingo vazio", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const date = nextWorkday();
   const { res, body } = await req(`/api/public/disponibilidade?tipo_id=1&profissional_id=1&data=${date}`);
   assert.equal(res.status, 200);
@@ -107,7 +108,7 @@ test("API: disponibilidade lista horários; domingo vazio", async () => {
 });
 
 test("API: proteção contra horário duplicado no mesmo profissional", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const date = nextWorkday();
   const first = await req("/api/public/agendamentos", {
     method: "POST", body: BOOKING({ data: date, hora: "09:00" }),
@@ -122,9 +123,9 @@ test("API: proteção contra horário duplicado no mesmo profissional", async ()
 });
 
 test("API: check-in move agendado para aguardando", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
-  const id = created.body.atendimento.id;
+  const id = (await atendimentoNoBanco(db, created.body.identifier)).id;
   const check = await req(`/api/owner/atendimentos/${id}/check-in`, { method: "POST", body: "{}" });
   assert.equal(check.res.status, 200);
   const atd = await req(`/api/owner/atendimentos/${id}`);
@@ -132,13 +133,14 @@ test("API: check-in move agendado para aguardando", async () => {
 });
 
 test("API: encaixe recebe senha T-01 e entra aguardando", async () => {
-  const { req } = setup();
-  const hoje = hojeISOLocal();
+  const { req, db } = setup();
+  // Dia útil: a clínica fecha no domingo e o teste não pode depender do dia em que roda.
+  const hoje = nextWorkday();
   const r1 = await req("/api/owner/atendimentos", {
     method: "POST",
     body: JSON.stringify({
       nome: "Encaixe Um", telefone: "(81) 97777-6666", tipo_id: 1, profissional_id: 1,
-      data: hoje, hora: "10:00", is_encaixe: true,
+      data: hoje, hora: "10:00", is_encaixe: true, termo_aceito: true,
     }),
   });
   assert.equal(r1.res.status, 201);
@@ -147,7 +149,7 @@ test("API: encaixe recebe senha T-01 e entra aguardando", async () => {
     method: "POST",
     body: JSON.stringify({
       nome: "Encaixe Dois", telefone: "(81) 96666-5555", tipo_id: 1, profissional_id: 2,
-      data: hoje, hora: "10:05", is_encaixe: true,
+      data: hoje, hora: "10:05", is_encaixe: true, termo_aceito: true,
     }),
   });
   assert.equal(r2.body.senha, "T-02");
@@ -162,9 +164,9 @@ function hojeISOLocal(): string {
 }
 
 test("API: transições de atendimento e conclusão com pagamento", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
-  const id = created.body.atendimento.id;
+  const id = (await atendimentoNoBanco(db, created.body.identifier)).id;
   await req(`/api/owner/atendimentos/${id}/check-in`, { method: "POST", body: "{}" });
   const chamar = await req(`/api/owner/atendimentos/${id}/status`, {
     method: "PATCH", body: JSON.stringify({ status: "em_atendimento" }),
@@ -183,9 +185,9 @@ test("API: transições de atendimento e conclusão com pagamento", async () => 
 });
 
 test("API: prontuário registra visita e conclui atendimento", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
-  const id = created.body.atendimento.id;
+  const id = (await atendimentoNoBanco(db, created.body.identifier)).id;
   await req(`/api/owner/atendimentos/${id}/check-in`, { method: "POST", body: "{}" });
   await req(`/api/owner/atendimentos/${id}/status`, {
     method: "PATCH", body: JSON.stringify({ status: "em_atendimento" }),
@@ -210,13 +212,13 @@ test("API: prontuário registra visita e conclui atendimento", async () => {
 });
 
 test("API: linha do tempo do paciente com visita, pagamento e falta", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const created = await req("/api/public/agendamentos", {
     method: "POST",
     body: BOOKING({ telefone: "(81) 91111-2222", nome: "Timeline Paciente" }),
   });
-  const id = created.body.atendimento.id;
-  const pacienteId = created.body.atendimento.paciente_id;
+  const id = (await atendimentoNoBanco(db, created.body.identifier)).id;
+  const pacienteId = (await atendimentoNoBanco(db, created.body.identifier)).paciente_id;
   await req(`/api/owner/atendimentos/${id}/check-in`, { method: "POST", body: "{}" });
   await req(`/api/owner/atendimentos/${id}/visita`, {
     method: "POST",
@@ -231,7 +233,7 @@ test("API: linha do tempo do paciente com visita, pagamento e falta", async () =
       data: nextWorkday(), hora: "11:00", profissional_id: 2,
     }),
   });
-  await req(`/api/owner/atendimentos/${falta.body.atendimento.id}/status`, {
+  await req(`/api/owner/atendimentos/${(await atendimentoNoBanco(db, falta.body.identifier)).id}/status`, {
     method: "PATCH", body: JSON.stringify({ status: "faltou" }),
   });
   const ficha = await req(`/api/owner/pacientes/${pacienteId}`);
@@ -244,9 +246,9 @@ test("API: linha do tempo do paciente com visita, pagamento e falta", async () =
 });
 
 test("API: internação leve — admissão e alta com diária no faturamento", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
-  const id = created.body.atendimento.id;
+  const id = (await atendimentoNoBanco(db, created.body.identifier)).id;
   await req(`/api/owner/atendimentos/${id}/check-in`, { method: "POST", body: "{}" });
   const leitos = await req("/api/owner/leitos");
   const livre = leitos.body.leitos.find((l: any) => l.status === "livre");
@@ -279,9 +281,9 @@ test("API: internação leve — admissão e alta com diária no faturamento", a
 });
 
 test("API: faturamento parcial e total", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
-  const id = created.body.atendimento.id;
+  const id = (await atendimentoNoBanco(db, created.body.identifier)).id;
   await req(`/api/owner/atendimentos/${id}/check-in`, { method: "POST", body: "{}" });
   await req(`/api/owner/atendimentos/${id}/visita`, {
     method: "POST",
@@ -303,7 +305,7 @@ test("API: faturamento parcial e total", async () => {
     method: "POST",
     body: BOOKING({ telefone: "(81) 95555-4444", nome: "Parcial", profissional_id: 2, hora: "10:00" }),
   });
-  const id2 = c2.body.atendimento.id;
+  const id2 = (await atendimentoNoBanco(db, c2.body.identifier)).id;
   await req(`/api/owner/atendimentos/${id2}/check-in`, { method: "POST", body: "{}" });
   // Force create faturamento aberto via concluir with empty then pay
   // Use transition + criarFaturamento with forma that pays full — then anular and recreate
@@ -345,7 +347,7 @@ test("API: faturamento parcial via pagamentos", async () => {
 });
 
 test("API: sinal isento sem chave Pix; pendente com chave", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   await req("/api/settings", {
     method: "PUT",
     body: JSON.stringify({ sinal_tipo: "fixo", sinal_valor: 30 }),
@@ -353,10 +355,10 @@ test("API: sinal isento sem chave Pix; pendente com chave", async () => {
   const semPix = await req("/api/public/agendamentos", { method: "POST", body: BOOKING({ hora: "14:00" }) });
   assert.equal(semPix.res.status, 201);
   assert.equal(semPix.body.sinal_valor, 30);
-  assert.equal(semPix.body.atendimento.sinal_status, "isento");
+  assert.equal((await atendimentoNoBanco(db, semPix.body.identifier)).sinal_status, "isento");
   assert.equal(semPix.body.pix_payload, "");
 
-  const { req: req2 } = setup({
+  const { req: req2, db: db2 } = setup({
     FACIN_PIX_CHAVE: "piloto@facin.app",
     FACIN_PIX_NOME: "Clinica Piloto",
     FACIN_PIX_CIDADE: "RECIFE",
@@ -367,18 +369,18 @@ test("API: sinal isento sem chave Pix; pendente com chave", async () => {
   });
   const comPix = await req2("/api/public/agendamentos", { method: "POST", body: BOOKING({ hora: "14:00" }) });
   assert.equal(comPix.body.sinal_valor, 40);
-  assert.equal(comPix.body.atendimento.sinal_status, "pendente");
-  assert.ok(String(comPix.body.pix_payload).startsWith("000202"));
-  const conf = await req2(`/api/owner/atendimentos/${comPix.body.atendimento.id}/sinal-confirmado`, {
+  assert.equal((await atendimentoNoBanco(db2, comPix.body.identifier)).sinal_status, "pendente");
+  assert.ok(String(comPix.body.pix_payload).startsWith("000201"));
+  const conf = await req2(`/api/owner/atendimentos/${(await atendimentoNoBanco(db2, comPix.body.identifier)).id}/sinal-confirmado`, {
     method: "POST", body: "{}",
   });
   assert.equal(conf.res.status, 200);
 });
 
 test("API: caixa do dia por forma e profissional", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
-  const id = created.body.atendimento.id;
+  const id = (await atendimentoNoBanco(db, created.body.identifier)).id;
   const date = created.body.atendimento.scheduled_date;
   await req(`/api/owner/atendimentos/${id}/check-in`, { method: "POST", body: "{}" });
   await req(`/api/owner/atendimentos/${id}/visita`, {
@@ -392,15 +394,22 @@ test("API: caixa do dia por forma e profissional", async () => {
   assert.ok(caixa.body.por_profissional.length >= 1);
 });
 
-test("API: PIN setup, login e bloqueio na segunda criação", async () => {
-  const { req } = setup();
-  const setup1 = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "1234" }) });
+test("API: PIN setup (só pelo suporte), login e bloqueio na segunda criação", async () => {
+  const segredo = "suporte-segredo-de-teste-com-32-chars";
+  const { req } = setup({ FACIN_SUPORTE_TOKEN: segredo });
+  const suporte = { "x-facin-suporte": segredo };
+  // Sem o segredo do suporte, o setup anônimo do piloto não existe.
+  const anonimo = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "123456" }) });
+  assert.equal(anonimo.res.status, 404);
+  const curto = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "1234" }) }, suporte);
+  assert.equal(curto.res.status, 400);
+  const setup1 = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "123456" }) }, suporte);
   assert.equal(setup1.res.status, 200);
-  const setup2 = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "5678" }) });
+  const setup2 = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "567890" }) }, suporte);
   assert.equal(setup2.res.status, 409);
-  const bad = await req("/api/owner/login", { method: "POST", body: JSON.stringify({ pin: "0000" }) });
+  const bad = await req("/api/owner/login", { method: "POST", body: JSON.stringify({ pin: "000000" }) });
   assert.equal(bad.res.status, 401);
-  const ok = await req("/api/owner/login", { method: "POST", body: JSON.stringify({ pin: "1234" }) });
+  const ok = await req("/api/owner/login", { method: "POST", body: JSON.stringify({ pin: "123456" }) });
   assert.equal(ok.res.status, 200);
   assert.ok(ok.body.token);
   const status = await req("/api/owner/status");
@@ -408,7 +417,7 @@ test("API: PIN setup, login e bloqueio na segunda criação", async () => {
 });
 
 test("API: configurações de expediente, lembretes e sinal", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const get = await req("/api/settings");
   assert.equal(get.res.status, 200);
   assert.ok(get.body.horarios["1"].aberto);
@@ -429,7 +438,7 @@ test("API: configurações de expediente, lembretes e sinal", async () => {
 });
 
 test("API: cadastro multi-tenant com seed próprio e isolamento", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const cad = await req("/api/auth/cadastro", {
     method: "POST",
     body: JSON.stringify({
@@ -453,7 +462,7 @@ test("API: cadastro multi-tenant com seed próprio e isolamento", async () => {
 });
 
 test("API: troca de slug", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const cad = await req("/api/auth/cadastro", {
     method: "POST",
     body: JSON.stringify({
@@ -476,11 +485,11 @@ test("API: troca de slug", async () => {
 });
 
 test("API: lembretes e opt-out", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   const fila = await req("/api/lembretes");
   assert.ok(fila.body.fila.some((f: any) => f.tipo === "confirmacao"));
-  const pacienteId = created.body.atendimento.paciente_id;
+  const pacienteId = (await atendimentoNoBanco(db, created.body.identifier)).paciente_id;
   await req(`/api/owner/pacientes/${pacienteId}/opt-out`, {
     method: "POST", body: JSON.stringify({ nao_receber_whatsapp: true }),
   });
@@ -491,11 +500,12 @@ test("API: lembretes e opt-out", async () => {
   // same phone -> same patient with opt-out; new fila items should not appear for opt-out
   const gerar = await req("/api/lembretes/gerar", {
     method: "POST",
-    body: JSON.stringify({ atendimento_id: created2.body.atendimento.id }),
+    body: JSON.stringify({ atendimento_id: (await atendimentoNoBanco(db, created2.body.identifier)).id }),
   });
   assert.equal(gerar.res.status, 200);
   const fila2 = await req("/api/lembretes");
-  const forCreated2 = fila2.body.fila.filter((f: any) => f.atendimento_id === created2.body.atendimento.id);
+  const id2 = (await atendimentoNoBanco(db, created2.body.identifier)).id;
+  const forCreated2 = fila2.body.fila.filter((f: any) => f.atendimento_id === id2);
   assert.equal(forCreated2.length, 0);
 });
 
@@ -509,7 +519,7 @@ test("API: privacidade HTML com abertura do segmento", async () => {
 });
 
 test("API: busca de pacientes por nome, telefone e MRN", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const porNome = await req("/api/owner/pacientes?q=Ana");
   assert.ok(porNome.body.pacientes.some((p: any) => p.name.includes("Ana")));
   const porMrn = await req("/api/owner/pacientes?q=P-0001");
@@ -519,7 +529,7 @@ test("API: busca de pacientes por nome, telefone e MRN", async () => {
 });
 
 test("API: mensagens manuais com {nome}", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const created = await req("/api/mensagens", {
     method: "POST",
     body: JSON.stringify({ titulo: "Aviso", mensagem: "Oi, {nome}. Retorno disponível." }),

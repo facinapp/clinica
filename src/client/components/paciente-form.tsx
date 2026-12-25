@@ -9,6 +9,8 @@ export function PacienteForm(props: { ir: Ir; id?: number }) {
   const [email, setEmail] = useState("");
   const [alergias, setAlergias] = useState("");
   const [observacoes, setObservacoes] = useState("");
+  // Aceite do paciente (LGPD art. 11): começa desmarcado, o painel pergunta.
+  const [termo, setTermo] = useState(false);
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(editando);
   const [salvando, setSalvando] = useState(false);
@@ -41,7 +43,7 @@ export function PacienteForm(props: { ir: Ir; id?: number }) {
         props.ir({ nome: "paciente", id: props.id });
       } else {
         const criado = await api<{ id: number }>("POST", "/api/owner/pacientes", {
-          name: nome, phone: telefone, email, alergias, observacoes,
+          name: nome, phone: telefone, email, alergias, observacoes, termo_aceito: termo,
         });
         props.ir({ nome: "paciente", id: criado.id });
       }
@@ -71,6 +73,12 @@ export function PacienteForm(props: { ir: Ir; id?: number }) {
           <input id="pac-alergia" class="field" value={alergias} onInput={(e) => setAlergias((e.target as HTMLInputElement).value)} />
           <label class="label" htmlFor="pac-obs">Observações</label>
           <input id="pac-obs" class="field" value={observacoes} onInput={(e) => setObservacoes((e.target as HTMLInputElement).value)} />
+          {!editando && (
+            <label class="check-row">
+              <input type="checkbox" checked={termo} onChange={(e) => setTermo((e.target as HTMLInputElement).checked)} />
+              O paciente autorizou a clínica a usar os dados dele, inclusive os de saúde, para o atendimento.
+            </label>
+          )}
           <button type="button" class="btn-primary" disabled={salvando} onClick={salvar}>
             {salvando ? "Salvando..." : "Salvar paciente"}
           </button>

@@ -1,7 +1,8 @@
 /**
  * Plano da clínica, relatórios e caixa por período.
  * Leitura do uso é sempre aberta. Relatório, caixa avançado e a fila
- * unificada de mensagens só no plano pago. Ativação é manual, sem cobrança.
+ * unificada de mensagens só no plano pago. O pago vem do thelinkpays ou do
+ * suporte; o dono não ativa sozinho (routes/thelinkpays.ts barra o POST).
  */
 import { Hono } from "hono";
 import { query } from "../db.ts";
@@ -9,11 +10,9 @@ import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner } from "../lib/auth.ts";
 import { listarFila } from "../lib/lembretes.ts";
 import { listarRetorno } from "../lib/retencao.ts";
-import { getSettings } from "../lib/settings.ts";
+import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import { retornoMessage, waMeLink } from "../../shared/mensagens.ts";
-import {
-  definirPlano, definirProfissionaisExtras, lerPlano, mesSaoPaulo, type PlanoNome,
-} from "../lib/plg.ts";
+import { lerPlano, mesSaoPaulo } from "../lib/plg.ts";
 
 export const planoRoutes = new Hono();
 
@@ -33,24 +32,6 @@ function periodo(c: { req: { query: (name: string) => string | undefined } }, me
 planoRoutes.get("/api/owner/plano", async (c) => {
   if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
   return c.json(await lerPlano(tenantId(c)));
-});
-
-planoRoutes.post("/api/owner/plano", async (c) => {
-  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
-  const body = await c.req.json().catch(() => null) as { plano?: string } | null;
-  const plano = body?.plano === "pago" || body?.plano === "gratis" ? body.plano as PlanoNome : null;
-  if (!plano) return c.json({ error: "Informe o plano: grátis ou pago." }, 400);
-  const estado = await definirPlano(tenantId(c), plano);
-  return c.json({ ok: true, ...estado });
-});
-
-planoRoutes.post("/api/owner/plano/extras", async (c) => {
-  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
-  const body = await c.req.json().catch(() => null) as { profissionais_extras?: number } | null;
-  const n = Number(body?.profissionais_extras);
-  if (!Number.isFinite(n) || n < 0) return c.json({ error: "Informe a quantidade de profissionais extras." }, 400);
-  const estado = await definirProfissionaisExtras(tenantId(c), n);
-  return c.json({ ok: true, ...estado });
 });
 
 planoRoutes.get("/api/owner/relatorios", async (c) => {
@@ -165,6 +146,19 @@ planoRoutes.get("/api/owner/caixa-avancado", async (c) => {
   });
 });
 
+/**
+ * Célula do CSV sem fórmula: o nome do paciente vem da agenda pública, e
+ * `=HYPERLINK(...)` ou `+cmd` virariam fórmula no Excel. Texto que começa
+ * com = + - @, tab ou CR ganha um apóstrofo na frente; célula com ; aspas
+ * ou quebra de linha vai entre aspas, com a aspa dobrada.
+ */
+export function celulaCsv(valor: unknown): string {
+  let texto = String(valor ?? "");
+  if (typeof valor !== "number" && /^[=+\-@\t\r]/.test(texto)) texto = `'${texto}`;
+  if (/[";\r\n]/.test(texto)) texto = `"${texto.replaceAll('"', '""')}"`;
+  return texto;
+}
+
 planoRoutes.get("/api/owner/caixa-avancado/export", async (c) => {
   if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
   const tenant = tenantId(c);
@@ -191,12 +185,12 @@ planoRoutes.get("/api/owner/caixa-avancado/export", async (c) => {
     csv.push([
       linha.numero,
       String(linha.created_at ?? "").slice(0, 10),
-      String(linha.paciente_name ?? "").replaceAll(";", ","),
+      linha.paciente_name,
       linha.status,
       linha.total,
       linha.pago,
       linha.saldo,
-    ].join(";"));
+    ].map(celulaCsv).join(";"));
   }
   return c.json({
     nome: `caixa-${janela.de}-a-${janela.ate}.csv`,
@@ -212,7 +206,7 @@ planoRoutes.get("/api/owner/fila-mensagens", async (c) => {
     return c.json({ error: "A fila única de mensagens entra no plano pago. O envio continua manual." }, 403);
   }
   const settings = await getSettings(tenant);
-  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Clínica";
+  const shopName = nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   const hoje = new Date().toISOString().slice(0, 10);
   const fila = await listarFila(tenant);
   const retornos = await listarRetorno(tenant, settings.retorno_dias, hoje);

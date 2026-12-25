@@ -4,7 +4,7 @@
 import { Hono } from "hono";
 import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner } from "../lib/auth.ts";
-import { getSettings } from "../lib/settings.ts";
+import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import {
   listarFila, gerarFilaParaAtendimento, carregarAtendimentoFila, marcarEnviado,
 } from "../lib/lembretes.ts";
@@ -31,7 +31,7 @@ lembretesRoutes.post("/api/lembretes/gerar", async (c) => {
     return c.json({ error: "Informe o atendimento." }, 400);
   }
   const settings = await getSettings(tenant);
-  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Clínica Piloto";
+  const shopName = nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   const apt = await carregarAtendimentoFila(tenant, atendimentoId);
   if (!apt) return c.json({ error: "Atendimento não encontrado." }, 404);
   await gerarFilaParaAtendimento(tenant, shopName, apt, settings.lembrete_janelas);

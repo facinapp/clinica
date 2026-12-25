@@ -73,9 +73,9 @@ export async function carregarAtendimentoFila(
             COALESCE(p.nao_receber_whatsapp, 0) as nao_receber_whatsapp,
             COALESCE(t.name, '') as tipo_name
      FROM atendimentos a
-     LEFT JOIN pacientes p ON p.id = a.paciente_id
-     LEFT JOIN profissionais pr ON pr.id = a.profissional_id
-     LEFT JOIN tipos_atendimento t ON t.id = a.tipo_id
+     LEFT JOIN pacientes p ON p.id = a.paciente_id AND p.tenant_id = a.tenant_id
+     LEFT JOIN profissionais pr ON pr.id = a.profissional_id AND pr.tenant_id = a.tenant_id
+     LEFT JOIN tipos_atendimento t ON t.id = a.tipo_id AND t.tenant_id = a.tenant_id
      WHERE a.id = ? AND a.tenant_id = ?`,
     [atendimentoId, tenant],
   );
@@ -159,7 +159,7 @@ export async function listarFila(tenant: string, agora: Date = new Date()): Prom
             p.id as paciente_id, p.name as paciente_name, p.phone as paciente_phone
      FROM lembretes_fila lf
      JOIN atendimentos a ON a.id = lf.atendimento_id AND a.tenant_id = lf.tenant_id
-     JOIN pacientes p ON p.id = a.paciente_id
+     JOIN pacientes p ON p.id = a.paciente_id AND p.tenant_id = a.tenant_id
      WHERE lf.tenant_id = ? AND lf.status = 'pendente'
        AND COALESCE(p.nao_receber_whatsapp, 0) = 0
        AND a.status NOT IN ('cancelado', 'concluido', 'faltou')

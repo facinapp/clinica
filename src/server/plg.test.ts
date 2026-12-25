@@ -5,9 +5,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
+import { comoDono, atendimentoNoBanco } from "./test-helpers.ts";
 import { bindDatabase, run } from "./db.ts";
 import {
-  lerPlano, mesSaoPaulo, registrarConclusao, usoPorTenant, avaliarPlano, PLG,
+  definirPlano, lerPlano, mesSaoPaulo, registrarConclusao, usoPorTenant, avaliarPlano, PLG,
 } from "./lib/plg.ts";
 
 function isoOf(d: Date): string {
@@ -21,19 +22,19 @@ function nextWorkday(): string {
 }
 
 function setup() {
-  const { db } = makeTestDb();
+  const { db, sqlite } = makeTestDb();
   bindDatabase(db);
   const app = createApp();
   const env = { DB: db as never, FACIN_SHOP_NAME: "Clínica Piloto", FACIN_TENANT_ID: "default" };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
     const res = await app.request(path, {
       ...init,
-      headers: { "content-type": "application/json", ...(headers ?? {}) },
+      headers: { "content-type": "application/json", ...(await comoDono(sqlite, path, headers ?? {})) },
     }, env);
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
   };
-  return { req, env, app };
+  return { req, env, app, db };
 }
 
 const auth = (token: string, tenant?: string) => ({
@@ -109,7 +110,7 @@ test("PLG: contador sobe só na conclusão, uma vez, e o mês novo começa do ze
 });
 
 test("PLG: criar atendimento não conta; concluir conta; repetir a conclusão não conta", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const data = nextWorkday();
   const criado = await req("/api/public/agendamentos", {
     method: "POST",
@@ -122,7 +123,7 @@ test("PLG: criar atendimento não conta; concluir conta; repetir a conclusão n�
   const antes = await req("/api/owner/plano");
   assert.equal(antes.body.uso, 0);
 
-  const id = criado.body.atendimento.id as number;
+  const id = (await atendimentoNoBanco(db, criado.body.identifier)).id as number;
   await req(`/api/owner/atendimentos/${id}/check-in`, { method: "POST", body: "{}" });
   await req(`/api/owner/atendimentos/${id}/status`, {
     method: "PATCH", body: JSON.stringify({ status: "em_atendimento" }),
@@ -140,7 +141,7 @@ test("PLG: criar atendimento não conta; concluir conta; repetir a conclusão n�
 });
 
 test("PLG: visita também conclui e conta uma vez só", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const data = nextWorkday();
   const criado = await req("/api/public/agendamentos", {
     method: "POST",
@@ -149,7 +150,7 @@ test("PLG: visita também conclui e conta uma vez só", async () => {
       tipo_id: 1, profissional_id: 1, data, hora: "09:00", termo_aceito: true,
     }),
   });
-  const id = criado.body.atendimento.id as number;
+  const id = (await atendimentoNoBanco(db, criado.body.identifier)).id as number;
   await req(`/api/owner/atendimentos/${id}/check-in`, { method: "POST", body: "{}" });
   const visita = await req(`/api/owner/atendimentos/${id}/visita`, {
     method: "POST",
@@ -166,7 +167,7 @@ test("PLG: visita também conclui e conta uma vez só", async () => {
 });
 
 test("PLG: teto abre carência sem bloquear; fim da carência bloqueia só criação nova", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const data = nextWorkday();
   const marcado = await req("/api/public/agendamentos", {
     method: "POST",
@@ -176,7 +177,7 @@ test("PLG: teto abre carência sem bloquear; fim da carência bloqueia só cria�
     }),
   });
   assert.equal(marcado.res.status, 201);
-  const id = marcado.body.atendimento.id as number;
+  const id = (await atendimentoNoBanco(db, marcado.body.identifier)).id as number;
   const mes = mesSaoPaulo();
   const futuro = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
   await run(
@@ -231,16 +232,19 @@ test("PLG: teto abre carência sem bloquear; fim da carência bloqueia só cria�
 });
 
 test("PLG: plano pago não bloqueia e a marca some da página pública", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const lojaGratis = await req("/api/public/loja");
   assert.equal(lojaGratis.body.mostrar_marca, true);
   assert.match(String(lojaGratis.body.marca), /facin\.app/);
 
-  const ativa = await req("/api/owner/plano", {
+  // O dono não ativa o pago pelo painel: só o thelinkpays ou o suporte.
+  const negado = await req("/api/owner/plano", {
     method: "POST",
     body: JSON.stringify({ plano: "pago" }),
   });
-  assert.equal(ativa.res.status, 200, JSON.stringify(ativa.body));
+  assert.equal(negado.res.status, 403, JSON.stringify(negado.body));
+  assert.equal((await lerPlano("default")).plano, "gratis");
+  const ativa = { body: await definirPlano("default", "pago") };
   assert.equal(ativa.body.plano, "pago");
   assert.equal(ativa.body.pode_criar, true);
   assert.equal(ativa.body.mostrar_marca, false);
@@ -270,7 +274,7 @@ test("PLG: plano pago não bloqueia e a marca some da página pública", async (
 });
 
 test("PLG: grátis não abre relatório nem Hora de voltar; tenant A não mexe no uso de B", async () => {
-  const { req } = setup();
+  const { req, db } = setup();
   const trava = await req("/api/owner/relatorios");
   assert.equal(trava.res.status, 403);
   const caixa = await req("/api/owner/caixa-avancado");

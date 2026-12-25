@@ -8,24 +8,18 @@ binding = "DB"
 database_name = "db-clinica"
 database_id = "daaa61ac-82fe-4581-aa96-41a53c5464cd"
 
-# Staging (workers.dev) — piloto, sem dado real. As vars que precisam de
-# valor real do Tales (FACIN_PIX_CHAVE, FACIN_WHATSAPP, FACIN_OWNER_PIN,
-# FACIN_JWT_SECRET) ficam AUSENTES de propósito: sem elas o código opera em
-# modo piloto e Pix/WhatsApp simplesmente não aparecem.
+# Staging (workers.dev). As vars de valor real do Tales (FACIN_PIX_CHAVE,
+# FACIN_WHATSAPP) ficam AUSENTES de propósito e só valeriam para o tenant
+# piloto `default`: cada clínica cadastra o próprio Pix em Ajustes. Não existe
+# mais PIN global (FACIN_OWNER_PIN/FACIN_JWT_SECRET) nem Cloudflare Access:
+# cada clínica entra com a própria conta ou PIN. GOOGLE_CLIENT_ID (login com
+# Google) e THELINKPAYS_SECRET ficam no painel da Cloudflare.
 [vars]
 # Plano pago vendido no thelinkpays. A chave (THELINKPAYS_SECRET) é segredo
 # do Worker, nunca aqui.
 THELINKPAYS_URL = "https://thelinkpays.com"
 FACIN_TENANT_ID = "default"
 FACIN_SHOP_NAME = "Clínica Piloto"
-# Cloudflare Access (Zero Trust) — aplicação da clínica AINDA NÃO EXISTE.
-# Será criada depois do deploy do staging (time facin, destinos
-# /api/owner/* + /painel*, Google + One-time PIN). Até lá, o placeholder
-# abaixo conta como "Access não configurado" (ver lib/access.ts e
-# lib/auth.ts) e o painel segue em modo piloto aberto até o PIN existir.
-# NUNCA inventar um AUD: cada aplicação tem o seu, criado no dashboard.
-CF_ACCESS_TEAM_DOMAIN = "facin.cloudflareaccess.com"
-CF_ACCESS_AUD = "2482438de7b129fde179cad1a6629928272232f32b183c910431dafd163149ff"
 
 # Serve o SPA (dist/) — /agendar cai no index.html via SPA fallback;
 # /api/* e /privacidade vão para o Worker primeiro.

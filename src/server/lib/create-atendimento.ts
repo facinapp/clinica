@@ -4,15 +4,24 @@
  * Valida: nome, telefone com DDD, tipo, profissional, data e hora, termo.
  * Resolve o paciente pelo telefone (cria com MRN quando não existe).
  * Protege contra horário duplicado para o mesmo profissional (exceto encaixe).
- * Sinal via Pix conforme configurações (sem chave, sinal_status=isento).
+ * Sinal via Pix conforme configurações, na chave Pix da própria clínica
+ * (sem chave, sinal_status=isento). FACIN_PIX_* do Worker só vale para o
+ * tenant piloto.
+ *
+ * Consentimento (LGPD art. 11): o atendimento só é criado com o aceite
+ * marcado pelo paciente (`termoAceito`), na agenda pública ou no painel (o
+ * painel pergunta, não presume). A data e a hora do aceite ficam no
+ * atendimento (`termo_aceito_em`) e no paciente (`consentimento_em`). Na
+ * agenda pública, o paciente só ganha `consentimento_em` quando é criado
+ * ali; um paciente já cadastrado não tem o aceite gravado por terceiro.
  */
 import { get, run } from "../db.ts";
 import { digitsOnly, isValidDateBR, isValidTimeBR, isValidPhoneBR, minutesToTime } from "../../shared/format.ts";
 import { nextAtendimentoIdentifier, nextPatientMrn, nextSenhaDoDia } from "./identifiers.ts";
-import { getSettings, horarioDoDia, isFolga, type Settings } from "./settings.ts";
-import { findConflict } from "./atendimentos.ts";
+import { getSettings, horarioDoDia, isFolga, pixDaLoja, nomeDaLoja, type Settings } from "./settings.ts";
+import { findConflict, SEM_CONFLITO_SQL, semConflitoParams } from "./atendimentos.ts";
 import { calcularSinal } from "./retencao.ts";
-import { buildPixPayload } from "./pix.ts";
+import { buildPixPayload } from "../core/pix.ts";
 
 export interface CreateAtendimentoInput {
   tenant: string;
@@ -78,7 +87,9 @@ export async function createAtendimento(
 
   if (nome.length < 2) return { ok: false, error: "Informe o nome completo." };
   if (!isValidPhoneBR(telefone)) return { ok: false, error: "Informe o telefone com DDD." };
-  if (!input.termoAceito) return { ok: false, error: "É preciso aceitar o termo de responsabilidade." };
+  if (input.termoAceito !== true) {
+    return { ok: false, error: "É preciso marcar o aceite do termo e do uso dos dados de saúde pela clínica." };
+  }
   if (!Number.isInteger(input.tipoId) || input.tipoId <= 0) return { ok: false, error: "Escolha o tipo de atendimento." };
   if (!Number.isInteger(input.profissionalId) || input.profissionalId <= 0) {
     return { ok: false, error: "Escolha o profissional." };
@@ -140,30 +151,46 @@ export async function createAtendimento(
     }
   }
 
+  const origemConsentimento = input.origem === "agendamento_publico" || !input.origem ? "agendamento_publico" : "painel";
   let paciente = await get<{ id: number; name: string }>(
-    "SELECT id, name FROM pacientes WHERE tenant_id = ? AND phone = ?",
+    "SELECT id, name FROM pacientes WHERE tenant_id = ? AND phone = ? AND excluido_em = ''",
     [tenant, telefone],
   );
   if (!paciente) {
     const mrn = await nextPatientMrn(tenant);
     const res = await run(
-      "INSERT INTO pacientes (tenant_id, mrn, name, email, phone) VALUES (?, ?, ?, ?, ?)",
-      [tenant, mrn, nome, (input.email ?? "").trim(), telefone],
+      `INSERT INTO pacientes (tenant_id, mrn, name, email, phone, consentimento_em, consentimento_origem)
+       VALUES (?, ?, ?, ?, ?, datetime('now'), ?)`,
+      [tenant, mrn, nome, (input.email ?? "").trim(), telefone, origemConsentimento],
     );
     paciente = { id: Number(res.lastInsertRowid), name: nome };
-  } else if (paciente.name !== nome) {
-    await run("UPDATE pacientes SET name = ? WHERE id = ? AND tenant_id = ?", [nome, paciente.id, tenant]);
+  } else {
+    // Só o painel corrige o nome de um paciente já cadastrado. Pela agenda
+    // pública, quem digita o telefone de outra pessoa não troca o nome dela
+    // (nem fica sabendo que o telefone já tem cadastro).
+    if (origemConsentimento === "painel") {
+      if (paciente.name !== nome) {
+        await run("UPDATE pacientes SET name = ? WHERE id = ? AND tenant_id = ?", [nome, paciente.id, tenant]);
+      }
+      await run(
+        "UPDATE pacientes SET consentimento_em = datetime('now'), consentimento_origem = 'painel' WHERE id = ? AND tenant_id = ?",
+        [paciente.id, tenant],
+      );
+    }
+    // Pela agenda pública o consentimento do paciente JÁ cadastrado não
+    // muda: quem marcou pode não ser o titular (só sabia o telefone), e um
+    // registro de aceite falso pesa contra a clínica (LGPD art. 8º §2º). O
+    // aceite de quem agendou fica só no atendimento (`termo_aceito_em`); o
+    // painel registra o do paciente quando ele confirmar.
   }
 
   const total = tipo.price;
   const sinalValor = calcularSinal(settings.sinal_tipo, settings.sinal_valor, total);
-  const pixChave = typeof env.FACIN_PIX_CHAVE === "string" ? env.FACIN_PIX_CHAVE : "";
-  const pixNome = typeof env.FACIN_PIX_NOME === "string" ? env.FACIN_PIX_NOME : "";
-  const pixCidade = typeof env.FACIN_PIX_CIDADE === "string" ? env.FACIN_PIX_CIDADE : "";
+  const pix = sinalValor > 0 ? pixDaLoja(settings, tenant, env, nomeDaLoja(tenant, settings, env)) : null;
   let sinalPix = "";
   let pixPayload = "";
-  if (sinalValor > 0 && pixChave && pixNome && pixCidade) {
-    pixPayload = buildPixPayload({ chave: pixChave, nome: pixNome, cidade: pixCidade, valor: sinalValor });
+  if (pix) {
+    pixPayload = buildPixPayload({ chave: pix.chave, nome: pix.nome, cidade: pix.cidade, valor: sinalValor });
     sinalPix = pixPayload;
   }
   const sinalStatus = sinalValor <= 0 ? "isento" : pixPayload ? "pendente" : "isento";
@@ -172,20 +199,25 @@ export async function createAtendimento(
   const senha = isEncaixe ? await nextSenhaDoDia(tenant, input.data) : "";
   const status = isEncaixe ? "aguardando" : "agendado";
 
+  // Fora o encaixe, grava só se o horário continua livre, na mesma instrução
+  // (dois pedidos juntos no mesmo horário: um entra, o outro recebe 409).
   const res = await run(
     `INSERT INTO atendimentos (
        tenant_id, identifier, paciente_id, tipo_id, profissional_id,
        scheduled_date, start_time, end_time, status, origem, is_encaixe, senha,
-       observacoes, termo_aceito, total, sinal_valor, sinal_status, sinal_pix
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+       observacoes, termo_aceito, termo_aceito_em, total, sinal_valor, sinal_status, sinal_pix
+     ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), ?, ?, ?, ?
+     WHERE ${isEncaixe ? "1" : SEM_CONFLITO_SQL}`,
     [
       tenant, identifier, paciente.id, tipo.id, profissional.id,
       input.data, input.hora, fimHora, status,
       input.origem ?? (isEncaixe ? "encaixe" : "agendamento_publico"),
       isEncaixe ? 1 : 0, senha,
       (input.observacoes ?? "").trim(), total, sinalValor, sinalStatus, sinalPix,
+      ...(isEncaixe ? [] : semConflitoParams(tenant, profissional.id, input.data, input.hora, fimHora)),
     ],
   );
+  if (!res.changes) return { ok: false, error: "Este profissional já tem atendimento neste horário." };
 
   return {
     ok: true,

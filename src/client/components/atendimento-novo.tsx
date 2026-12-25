@@ -21,6 +21,8 @@ export function AtendimentoNovo(props: { ir: Ir }) {
   const [data, setData] = useState(hojeISO());
   const [hora, setHora] = useState("08:00");
   const [encaixe, setEncaixe] = useState(false);
+  // Aceite do paciente (LGPD art. 11): começa desmarcado, o painel pergunta.
+  const [termo, setTermo] = useState(false);
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
 
@@ -28,11 +30,12 @@ export function AtendimentoNovo(props: { ir: Ir }) {
     setErro("");
     if (nome.trim().length < 2) { setErro("Informe o nome do paciente."); return; }
     if (tipoId <= 0 || profissionalId <= 0) { setErro("Escolha o tipo e o profissional."); return; }
+    if (!termo) { setErro("Pergunte ao paciente e marque a autorização do uso dos dados."); return; }
     setSalvando(true);
     try {
       const criado = await api<{ atendimento_id: number }>("POST", "/api/owner/atendimentos", {
         nome, telefone, tipo_id: tipoId, profissional_id: profissionalId,
-        data, hora, is_encaixe: encaixe,
+        data, hora, is_encaixe: encaixe, termo_aceito: termo,
       });
       props.ir({ nome: "atendimento", id: criado.atendimento_id });
     } catch (e) {
@@ -73,6 +76,10 @@ export function AtendimentoNovo(props: { ir: Ir }) {
         <label class="check-row">
           <input type="checkbox" checked={encaixe} onChange={(e) => setEncaixe((e.target as HTMLInputElement).checked)} />
           Encaixe (entra na fila com senha)
+        </label>
+        <label class="check-row">
+          <input type="checkbox" checked={termo} onChange={(e) => setTermo((e.target as HTMLInputElement).checked)} />
+          O paciente autorizou a clínica a usar os dados dele, inclusive os de saúde, para o atendimento, e aceitou o termo e a <a href="/privacidade" target="_blank" rel="noopener">política de privacidade</a>.
         </label>
         <button type="button" class="btn-primary" disabled={salvando} onClick={salvar}>
           {salvando ? "Salvando..." : "Salvar atendimento"}
